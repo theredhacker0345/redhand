@@ -1,4 +1,6 @@
-# 🔴 redhand
+# 🔴 redhand <a href="https://launchbuck.com/p/redhand-mcp" target="_blank" rel="noopener noreferrer">
+  <img src="https://launchbuck.com/badges/card-light.png" alt="redhand-mcp — Featured on LaunchBuck" width="190" height="58" />
+</a>
 
 > **The agent's hand inside your browser.**
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
@@ -8,6 +10,7 @@
 ![npm](https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm)
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
+
 
 **Status: v0.2.0 released — bridge shipped. Attach to your browser while it's already running.**
 
