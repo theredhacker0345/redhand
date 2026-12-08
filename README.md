@@ -1,6 +1,4 @@
-# 🔴 redhand <a href="https://launchbuck.com/p/redhand-mcp" target="_blank" rel="noopener noreferrer">
-  <img src="https://launchbuck.com/badges/card-light.png" alt="redhand-mcp — Featured on LaunchBuck" width="190" height="58" />
-</a>
+# 🔴 redhand 
 
 > **The agent's hand inside your browser.**
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
