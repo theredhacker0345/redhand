@@ -1,4 +1,6 @@
 import type { IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { RedhandError } from "@redhand/core";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 
@@ -167,8 +169,13 @@ export class BridgeHub {
     };
   }
 
-  /** Start listening. Resolves once the socket is bound. */
+  /** Start listening. Resolves only once the socket is GENUINELY bound on the
+   *  advertised loopback endpoint — issue #1 was a "listening" log with nothing
+   *  behind it because start() was never awaited at all. */
   start(): Promise<void> {
+    if (this.wss !== null) {
+      return Promise.reject(new RedhandError("BIND_FAILED", "bridge hub already started"));
+    }
     const wss = new WebSocketServer({
       host: this.host,
       port: this.port,
@@ -181,17 +188,59 @@ export class BridgeHub {
     });
     this.wss = wss;
     return new Promise((resolve, reject) => {
-      wss.once("error", reject);
+      const fail = (err: unknown): void => {
+        wss.close();
+        reject(new RedhandError("BIND_FAILED", this.bindFailureMessage(err), err));
+      };
+      wss.once("error", fail);
       wss.once("listening", () => {
-        const addr = wss.address();
-        if (addr !== null && typeof addr === "object" && this.port === 0) {
-          this.port = addr.port;
+        try {
+          this.adoptBoundAddress(wss.address());
+        } catch (err) {
+          fail(err);
+          return;
         }
+        // After listen, server errors are log events — an unhandled "error"
+        // event would take the whole MCP process down mid-session.
         wss.removeAllListeners("error");
+        wss.on("error", (err: Error) => this.logServer(`hub.server error: ${err.message}`));
         wss.on("connection", (socket: WebSocket, request: IncomingMessage) => this.onConnection(socket, request));
         resolve();
       });
     });
+  }
+
+  private bindFailureMessage(err: unknown): string {
+    const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+    if (code === "EADDRINUSE") {
+      return `bridge hub failed to listen on ${this.host}:${this.port} — address already in use (is another redhand instance running?)`;
+    }
+    const message = err instanceof Error ? err.message : String(err ?? "unknown error");
+    return `bridge hub failed to listen on ${this.host}:${this.port}: ${message}`;
+  }
+
+  /** Server-level log sink: debugLog when wired to serve() callers, stderr otherwise. */
+  private logServer(line: string): void {
+    if (this.debugLog !== null) {
+      this.debugLog(line);
+      return;
+    }
+    process.stderr.write(`redhand hub: ${line}\n`);
+  }
+
+  /** Verify what the OS actually bound before we advertise it anywhere. */
+  private adoptBoundAddress(addr: string | AddressInfo | null): void {
+    if (addr === null || typeof addr !== "object" || typeof addr.port !== "number") {
+      throw new RedhandError("BIND_FAILED", `bridge hub bound without an address to report (${String(addr)})`);
+    }
+    if (addr.address !== this.host) {
+      throw new RedhandError("BIND_FAILED", `bridge hub bound to ${addr.address}, not the configured host ${this.host}`);
+    }
+    if (this.port === 0) {
+      this.port = addr.port;
+    } else if (addr.port !== this.port) {
+      throw new RedhandError("BIND_FAILED", `bridge hub bound to port ${addr.port}, not the configured ${this.port}`);
+    }
   }
 
   close(): void {

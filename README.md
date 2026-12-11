@@ -9,7 +9,7 @@
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v0.2.0 released — bridge shipped. Attach to your browser while it's already running.**
+**Status: v0.2.1 released — bridge shipped. Attach to your browser while it's already running.**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -211,6 +211,13 @@ redhand/
 - Pairing token: the server prints a random token at startup; the bridge can't connect without you pasting it into the popup. Random local processes can't attach.
 - Session visibility: badge + banner while a tab is attached; `stop()` kills control instantly.
 - While attached, the controlling agent can read the attached tab's DOM — same trust level as handing the agent the page yourself. Attach deliberately.
+
+---
+
+## What's new in v0.2.1
+
+- **Fixed: the bridge hub never actually listened (issue #1).** v0.2.0 logged "bridge hub listening on ws://127.0.0.1:9223/" without ever calling `hub.start()` — the extension always got connection-refused and `netstat` showed nothing on 9223, exactly as reported on Windows 11 / Brave 158. The hub now binds before the log, the bind is verified against the OS (`server.address()`), and a port conflict fails loudly with a typed error instead of pretending to listen. Stdio EOF now shuts the hub down explicitly. Proven by a regression test that runs the built server and dials the advertised URL.
+- **Extension polish.** The bridge no longer dials without a stored token (the confusing `?role=extension&token=` request before pairing), and the popup states the 3-second retry policy up front.
 
 ---
 

@@ -216,3 +216,58 @@ describe("BridgeHub relay", () => {
     ext = second;
   });
 });
+
+/**
+ * Bind lifecycle — regression for GitHub issue #1: v0.2.0 served a "listening"
+ * log without ever binding, so the extension's dial was refused and netstat
+ * showed nothing on 9223. These tests pin what start() must guarantee:
+ * a real loopback listener behind the advertised URL, a typed loud failure on
+ * a bind error, and start() being single-shot.
+ */
+describe("BridgeHub bind lifecycle", () => {
+  it("binds the advertised loopback URL for real — a tokened extension dial succeeds", async () => {
+    const bindHub = new BridgeHub({ port: 0, token: "bind-token" });
+    try {
+      await bindHub.start();
+      expect(bindHub.agentUrl).toBe(`ws://127.0.0.1:${bindHub.bridgePort}/?role=agent&token=bind-token`);
+      const dial = new WebSocket(bindHub.extensionUrl);
+      await new Promise<void>((resolve, reject) => {
+        dial.once("open", () => resolve());
+        dial.once("unexpected-response", () => reject(new Error("hub refused a tokened extension dial")));
+        dial.once("error", reject);
+      });
+      expect(dial.readyState).toBe(WebSocket.OPEN);
+      dial.close();
+    } finally {
+      bindHub.close();
+    }
+  });
+
+  it("fails loudly with BIND_FAILED when the port is already taken", async () => {
+    const first = new BridgeHub({ port: 0, token: "first" });
+    try {
+      await first.start();
+      const second = new BridgeHub({ port: first.bridgePort, token: "second" });
+      try {
+        await expect(second.start()).rejects.toMatchObject({
+          code: "BIND_FAILED",
+          message: expect.stringContaining("already in use"),
+        });
+      } finally {
+        second.close();
+      }
+    } finally {
+      first.close();
+    }
+  });
+
+  it("refuses a second start() on the same hub with BIND_FAILED", async () => {
+    const onceHub = new BridgeHub({ port: 0, token: "once" });
+    try {
+      await onceHub.start();
+      await expect(onceHub.start()).rejects.toMatchObject({ code: "BIND_FAILED" });
+    } finally {
+      onceHub.close();
+    }
+  });
+});

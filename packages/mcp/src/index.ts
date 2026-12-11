@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { RedhandError } from "@redhand/core";
 import { BridgeHub, generatePairingToken } from "./bridge-hub.js";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
@@ -66,7 +67,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return state.session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "0.2.0" });
+  const server = new McpServer({ name: "redhand", version: "0.2.1" });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
@@ -81,9 +82,34 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
   return { server, hub, getSession };
 }
 
+/**
+ * Stdio EOF: the MCP client is gone. Tear the loopback hub down (its listening
+ * socket would otherwise hold the process open behind a dead pipe) and exit.
+ */
+function shutdownAfterStdioClose(hub: BridgeHub | null): void {
+  process.stderr.write("redhand: stdio closed — bridge hub shut down\n");
+  hub?.close();
+  process.exit(0);
+}
+
 /** Run the MCP server over stdio; the bridge hub listens for the extension. */
+let mainStarted = false;
+
 export async function main(): Promise<void> {
+  // One serve per process: when this module is bundled into the CLI binary the
+  // `invokedDirectly` heuristic fires this import alongside the CLI's own
+  // serve call — a second hub bind would then crash a perfectly good one.
+  if (mainStarted) return;
+  mainStarted = true;
   const { server, hub } = createServer({ mode: "bridge" });
+  // Register the EOF hook before anything that can await: a client that dies
+  // mid-startup must not leave a hub holding the port behind a dead pipe.
+  process.stdin.once("end", () => shutdownAfterStdioClose(hub));
+  if (hub !== null) {
+    // Bind BEFORE announcing. v0.2.0 logged "listening" here without ever
+    // calling hub.start(), so the extension got connection-refused (issue #1).
+    await hub.start();
+  }
   process.stderr.write(
     `redhand bridge hub listening on ${hub?.extensionUrl}\n` +
       `pairing token: ${hub?.pairingToken}\n` +
@@ -96,7 +122,13 @@ export async function main(): Promise<void> {
 const invokedDirectly = process.argv[1]?.includes("mcp");
 if (invokedDirectly) {
   main().catch((err: unknown) => {
-    process.stderr.write(`redhand fatal: ${err instanceof Error ? err.message : String(err)}\n`);
+    const message =
+      err instanceof RedhandError
+        ? `${err.code}: ${err.message}`
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    process.stderr.write(`redhand fatal: ${message}\n`);
     process.exit(1);
   });
 }

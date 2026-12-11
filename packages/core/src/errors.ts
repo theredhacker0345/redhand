@@ -11,7 +11,8 @@ export type RedhandErrorCode =
   | "VALIDATION"
   | "NOT_ATTACHED"
   | "DISCOVER_FAILED"
-  | "TAMPERING";
+  | "TAMPERING"
+  | "BIND_FAILED";
 
 export interface RedhandErrorShape {
   readonly code: RedhandErrorCode;

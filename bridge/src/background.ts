@@ -120,15 +120,20 @@ chrome.debugger.onDetach.addListener((source) => {
   }
 });
 
-/** Hub URL: loopback + pairing token from chrome.storage (set via the popup). */
-async function hubUrl(): Promise<string> {
+/** Hub URL from chrome.storage (token set via the popup); null until a token
+ *  exists — the hub rejects tokenless upgrades, so dialing without one is
+ *  pure noise (the confusing empty-token request in issue #1 reports). */
+async function hubUrl(): Promise<string | null> {
   const stored = await chrome.storage.local.get(["hubToken"]);
-  const token = typeof stored.hubToken === "string" ? encodeURIComponent(stored.hubToken) : "";
-  return `ws://127.0.0.1:9223/?role=extension&token=${token}`;
+  const token = typeof stored.hubToken === "string" ? stored.hubToken.trim() : "";
+  if (token === "") return null;
+  return `ws://127.0.0.1:9223/?role=extension&token=${encodeURIComponent(token)}`;
 }
 
 async function connectLoop(): Promise<void> {
-  const socket = new WebSocket(await hubUrl());
+  const url = await hubUrl();
+  if (url === null) return; // no token yet — storage.onChanged starts the loop
+  const socket = new WebSocket(url);
   ws = socket;
   socket.onopen = () => {
     post({ op: "hello-ack", version: 1 });
@@ -174,12 +179,13 @@ function scheduleReconnect(): void {
 
 // A freshly saved pairing token takes effect immediately.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes["hubToken"]) {
-    if (ws !== null) {
-      ws.close();
-    } else {
-      void connectLoop();
-    }
+  if (area !== "local") return;
+  const change = changes["hubToken"];
+  if (change === undefined || typeof change.newValue !== "string" || change.newValue.trim() === "") return;
+  if (ws !== null) {
+    ws.close();
+  } else {
+    void connectLoop();
   }
 });
 
