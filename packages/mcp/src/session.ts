@@ -767,7 +767,21 @@ export class BrowserSession {
     const started = Date.now();
     const deadline = started + timeoutMs;
     for (;;) {
-      const last = await coreCheckAwait(this.cdp, this.sessionId, spec);
+      let last: CheckAwaitResult;
+      try {
+        last = await coreCheckAwait(this.cdp, this.sessionId, spec);
+      } catch (err) {
+        // Navigation mid-wait replaces the document — reinstall like the
+        // snapshot path does, then keep polling within the same deadline.
+        if (err instanceof RedhandError && err.code === "VALIDATION" && this.reinstallBudget-- > 0) {
+          await this.ensureExecutor();
+          if (Date.now() >= deadline) {
+            break;
+          }
+          continue;
+        }
+        throw err;
+      }
       const urlOk = spec.urlContains === undefined || last.url.includes(spec.urlContains);
       const textOk = spec.text === undefined || last.textPresent === true;
       const goneOk = spec.gone === undefined || last.textGone === true;
