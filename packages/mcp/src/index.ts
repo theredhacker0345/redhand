@@ -21,6 +21,10 @@ export interface RedhandServerOptions {
   port?: number;
   /** Loopback port for the bridge hub (default 9223 / REDHAND_BRIDGE_PORT). */
   bridgePort?: number;
+  /** Host the bridge hub binds (default "127.0.0.1" / REDHAND_BRIDGE_HOST).
+   *  Set to a LAN IP when VPN kill-switch software blocks Brave's loopback
+   *  sockets — the extension then dials the same host (popup "hub host"). */
+  bridgeHost?: string;
   /** Pairing token for the bridge (default: generated). */
   bridgeToken?: string;
   /** Pre-connected session (tests / embedding). Overrides attach modes. */
@@ -43,6 +47,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     mode === "bridge"
       ? new BridgeHub({
           port: options.bridgePort ?? Number(process.env["REDHAND_BRIDGE_PORT"] ?? 9223),
+          host: options.bridgeHost ?? process.env["REDHAND_BRIDGE_HOST"] ?? "127.0.0.1",
           token: options.bridgeToken ?? process.env["REDHAND_BRIDGE_TOKEN"] ?? generatePairingToken(),
         })
       : null;

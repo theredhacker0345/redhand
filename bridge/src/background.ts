@@ -120,14 +120,17 @@ chrome.debugger.onDetach.addListener((source) => {
   }
 });
 
-/** Hub URL from chrome.storage (token set via the popup); null until a token
- *  exists — the hub rejects tokenless upgrades, so dialing without one is
- *  pure noise (the confusing empty-token request in issue #1 reports). */
+/** Hub URL from chrome.storage (token + optional host set via the popup); null
+ *  until a token exists — the hub rejects tokenless upgrades, so dialing
+ *  without one is pure noise (the confusing empty-token request in issue #1
+ *  reports). Host defaults to loopback; set hubHost to the machine's LAN IP
+ *  when a VPN kill-switch blocks Brave's loopback sockets. */
 async function hubUrl(): Promise<string | null> {
-  const stored = await chrome.storage.local.get(["hubToken"]);
+  const stored = await chrome.storage.local.get(["hubToken", "hubHost"]);
   const token = typeof stored.hubToken === "string" ? stored.hubToken.trim() : "";
   if (token === "") return null;
-  return `ws://127.0.0.1:9223/?role=extension&token=${encodeURIComponent(token)}`;
+  const host = typeof stored.hubHost === "string" && stored.hubHost.trim() !== "" ? stored.hubHost.trim() : "127.0.0.1";
+  return `ws://${host}:9223/?role=extension&token=${encodeURIComponent(token)}`;
 }
 
 async function connectLoop(): Promise<void> {
@@ -177,11 +180,13 @@ function scheduleReconnect(): void {
   }, 3000);
 }
 
-// A freshly saved pairing token takes effect immediately.
+// A freshly saved pairing token (or hub host) takes effect immediately.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  const change = changes["hubToken"];
-  if (change === undefined || typeof change.newValue !== "string" || change.newValue.trim() === "") return;
+  const tokenChange = changes["hubToken"];
+  const hostChange = changes["hubHost"];
+  if (tokenChange === undefined && hostChange === undefined) return;
+  if (tokenChange !== undefined && (typeof tokenChange.newValue !== "string" || tokenChange.newValue.trim() === "")) return;
   if (ws !== null) {
     ws.close();
   } else {

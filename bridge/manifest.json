@@ -10,7 +10,9 @@
   ],
   "host_permissions": [
     "ws://127.0.0.1/*",
-    "ws://localhost/*"
+    "ws://localhost/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "background": {
     "service_worker": "dist/background.js",

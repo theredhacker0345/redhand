@@ -1,5 +1,6 @@
 /** redhand-bridge popup — paste the pairing token printed by `redhand serve`. */
 
+const hostInput = document.getElementById("host") as HTMLInputElement;
 const tokenInput = document.getElementById("token") as HTMLInputElement;
 const statusDiv = document.getElementById("status") as HTMLDivElement;
 const saveBtn = document.getElementById("save") as HTMLButtonElement;
@@ -13,9 +14,10 @@ function setStatus(text: string): void {
 }
 
 async function loadStored(): Promise<void> {
-  const stored = await chrome.storage.local.get(["hubToken"]);
+  const stored = await chrome.storage.local.get(["hubToken", "hubHost"]);
   const token = typeof stored["hubToken"] === "string" ? stored["hubToken"] : "";
   tokenInput.value = token;
+  hostInput.value = typeof stored["hubHost"] === "string" ? stored["hubHost"] : "";
   if (token !== "") {
     setStatus(`token saved — ${RETRY_NOTE}`);
   }
@@ -27,7 +29,10 @@ saveBtn.addEventListener("click", async () => {
     setStatus(`paste the token printed by redhand serve first — ${RETRY_NOTE}`);
     return;
   }
-  await chrome.storage.local.set({ hubToken: token });
+  const host = hostInput.value.trim();
+  await chrome.storage.local.set(
+    host === "" ? { hubToken: token, hubHost: "127.0.0.1" } : { hubToken: token, hubHost: host },
+  );
   setStatus(`saved — connecting now; ${RETRY_NOTE}`);
 });
 
