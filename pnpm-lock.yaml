@@ -239,9 +239,6 @@ importers:
       '@redhand/executor':
         specifier: workspace:*
         version: link:../executor
-      devtools-protocol:
-        specifier: latest
-        version: 0.0.1769413
       ws:
         specifier: ^8.18.0
         version: 8.23.0
@@ -303,12 +300,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.0.0
         version: 1.32.2(supports-color@7.2.0)(zod@4.6.7)
-      '@redhand/core':
-        specifier: workspace:*
-        version: link:../core
-      '@redhand/humanize':
-        specifier: workspace:*
-        version: link:../humanize
       ws:
         specifier: ^8.23.0
         version: 8.23.0
@@ -316,6 +307,15 @@ importers:
         specifier: ^4.6.6
         version: 4.6.7
     devDependencies:
+      '@redhand/core':
+        specifier: workspace:*
+        version: link:../core
+      '@redhand/executor':
+        specifier: workspace:*
+        version: link:../executor
+      '@redhand/humanize':
+        specifier: workspace:*
+        version: link:../humanize
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.5
@@ -325,6 +325,12 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^3.0.0
         version: 3.2.7(supports-color@7.2.0)(vitest@3.2.7(@types/node@22.20.5)(happy-dom@15.11.7)(supports-color@7.2.0))
+      dts-bundle-generator:
+        specifier: ^10.0.0
+        version: 10.0.0
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
@@ -1035,6 +1041,10 @@ packages:
   color-name@1.1.4:
     resolution: {integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==}
 
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
+
   concat-map@0.0.1:
     resolution: {integrity: sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==}
 
@@ -1086,8 +1096,10 @@ packages:
     resolution: {integrity: sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==}
     engines: {node: '>= 0.8'}
 
-  devtools-protocol@0.0.1769413:
-    resolution: {integrity: sha512-iGNX2LIvvQVZjbWOSJa/MOH3vs+XzpulREG+B+BKyXQYb1FPiDLa6qgsWfgPh+mmcyEJFzlJ2EinYWPPLHl/WA==}
+  dts-bundle-generator@10.0.0:
+    resolution: {integrity: sha512-1K3NXbPWfAEVPqnNFprwsomTRK4BcL3hkjh4XosuUiPKq8Hf0oVmBVHtMeS303UsooDfD3q3//K5+OmhbxRqhg==}
+    engines: {node: '>=24.0.0'}
+    hasBin: true
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -2538,6 +2550,8 @@ snapshots:
 
   color-name@1.1.4: {}
 
+  commander@15.1.0: {}
+
   concat-map@0.0.1: {}
 
   content-disposition@2.0.1: {}
@@ -2573,7 +2587,10 @@ snapshots:
 
   depd@2.0.0: {}
 
-  devtools-protocol@0.0.1769413: {}
+  dts-bundle-generator@10.0.0:
+    dependencies:
+      commander: 15.1.0
+      typescript: 5.9.3
 
   dunder-proto@1.0.1:
     dependencies:
