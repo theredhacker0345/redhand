@@ -4,6 +4,8 @@ import type { SocketLike } from "@redhand/core";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
+const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
+
 /** Fixture-driven socket covering every CDP method the tools touch. */
 class RoutingSocket implements SocketLike {
   readonly sent: Array<Record<string, unknown>> = [];
@@ -58,10 +60,13 @@ describe("tool handlers (fixture-driven session)", () => {
         return {
           result: {
             type: "object",
-            value: [
-              { index: 1, tag: "button", text: "Go", rect: { x: 10, y: 20, width: 80, height: 28 } },
-              { index: 2, tag: "select", rect: { x: 10, y: 60, width: 140, height: 26 } },
-            ],
+            value: {
+              elements: [
+                { index: 1, tag: "button", text: "Go", rect: { x: 10, y: 20, width: 80, height: 28 } },
+                { index: 2, tag: "select", rect: { x: 10, y: 60, width: 140, height: 26 } },
+              ],
+              piercing: PIERCING_EMPTY,
+            },
           },
         };
       }
@@ -118,7 +123,7 @@ describe("tool handlers (fixture-driven session)", () => {
         return { result: { type: "string", value: m && m[1] === "2" ? "input" : "button" } };
       }
       if (expression.includes("__redhand.snapshot")) {
-        return { result: { type: "object", value: [] } };
+        return { result: { type: "object", value: { elements: [], piercing: PIERCING_EMPTY } } };
       }
       if (expression.includes("scrollIntoView")) {
         return { result: { type: "object", value: { done: true } } };
@@ -141,7 +146,10 @@ describe("tool handlers (fixture-driven session)", () => {
         return {
           result: {
             type: "object",
-            value: [{ index: 1, tag: "input", rect: { x: 10, y: 20, width: 80, height: 28 } }],
+            value: {
+              elements: [{ index: 1, tag: "input", rect: { x: 10, y: 20, width: 80, height: 28 } }],
+              piercing: PIERCING_EMPTY,
+            },
           },
         };
       }

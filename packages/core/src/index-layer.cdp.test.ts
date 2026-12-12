@@ -39,9 +39,11 @@ class RoutingSocket implements SocketLike {
   onError(_handler: (err: Error) => void): void {}
 }
 
-const SNAPSHOT_VALUE = [
-  { index: 1, tag: "button", text: "Save", rect: { x: 5, y: 6, width: 70, height: 24 } },
-];
+const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
+const SNAPSHOT_VALUE = {
+  elements: [{ index: 1, tag: "button", text: "Save", rect: { x: 5, y: 6, width: 70, height: 24 } }],
+  piercing: PIERCING_EMPTY,
+};
 
 describe("index-layer over fixture CDP socket", () => {
   let socket: RoutingSocket;
@@ -81,16 +83,18 @@ describe("index-layer over fixture CDP socket", () => {
   });
 
   it("snapshot parses executor output into typed elements", async () => {
-    const elements = await snapshot(client, "sess-9");
-    expect(elements).toHaveLength(1);
-    expect(elements[0]?.text).toBe("Save");
+    const envelope = await snapshot(client, "sess-9");
+    expect(envelope.elements).toHaveLength(1);
+    expect(envelope.elements[0]?.text).toBe("Save");
+    expect(envelope.piercing).toEqual(PIERCING_EMPTY);
   });
 
   it("snapshot throws VALIDATION on malformed executor output", async () => {
     socket.routes.set("Runtime.evaluate", () => ({ result: { type: "object", value: [{ wrong: true }] } }));
     await expect(snapshot(client, "sess-9")).rejects.toMatchObject({ code: "VALIDATION" });
     socket.routes.set("Runtime.evaluate", smartRoute);
-    await expect(snapshot(client, "sess-9")).resolves.toHaveLength(1);
+    const envelope = await snapshot(client, "sess-9");
+    expect(envelope.elements).toHaveLength(1);
   });
 
   it("snapshot throws PROTOCOL_ERROR on page exceptions", async () => {
@@ -146,7 +150,7 @@ describe("CdpClient.discover", () => {
   });
 
   it("honors a custom host (some Windows browsers bind the debug port to a LAN interface)", async () => {
-    const fetchMock = vi.fn(async () => ({
+    const fetchMock = vi.fn(async (_url: unknown) => ({
       ok: true,
       status: 200,
       json: async () => ({ webSocketDebuggerUrl: "ws://192.168.8.44:9222/devtools/browser/abc" }),

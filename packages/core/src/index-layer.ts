@@ -1,7 +1,24 @@
 import { z } from "zod";
 import type { CdpClient } from "./cdp-client.js";
 import { RedhandError } from "./errors.js";
-import { rectSchema, snapshotSchema, type EvaluateResult, type RedhandElement, type Rect } from "./schema.js";
+import {
+  rectSchema,
+  snapshotEnvelopeSchema,
+  findFieldsResultSchema,
+  extractResultSchema,
+  checkAwaitResultSchema,
+  domClickResultSchema,
+  highlightResultSchema,
+  type EvaluateResult,
+  type RedhandElement,
+  type Rect,
+  type SnapshotEnvelope,
+  type FindFieldsResult,
+  type ExtractResult,
+  type CheckAwaitResult,
+  type DomClickResult,
+  type HighlightResult,
+} from "./schema.js";
 import { EXECUTOR_SOURCE, EXECUTOR_VERSION } from "@redhand/executor";
 
 /**
@@ -30,13 +47,14 @@ function unwrapEvaluate(raw: EvaluateResult, what: string): unknown {
 
 /**
  * Collect an indexed snapshot of interactive elements in the attached tab.
- * The executor performs discovery, overlap pruning and viewport filtering;
- * results are zod-validated here before reaching callers.
+ * The executor performs discovery (piercing shadow roots and same-origin
+ * iframes), overlap pruning and viewport filtering; results are zod-validated
+ * here before reaching callers.
  */
-export async function snapshot(cdp: CdpClient, sessionId: string): Promise<RedhandElement[]> {
+export async function snapshot(cdp: CdpClient, sessionId: string): Promise<SnapshotEnvelope> {
   const raw = await cdp.evaluate(sessionId, "window.__redhand.snapshot()");
   const value = unwrapEvaluate(raw, "snapshot");
-  const parsed = snapshotSchema.safeParse(value);
+  const parsed = snapshotEnvelopeSchema.safeParse(value);
   if (!parsed.success) {
     throw new RedhandError("VALIDATION", "Executor snapshot failed validation", parsed.error.issues);
   }
@@ -78,6 +96,68 @@ export async function selectOption(cdp: CdpClient, sessionId: string, index: num
     throw new RedhandError("VALIDATION", "Executor selectOption failed validation", parsed.error.issues);
   }
   return parsed.data.ok;
+}
+
+/** Match form fields for browser_fill (label/aria/name/id/placeholder/index). */
+export async function findFields(cdp: CdpClient, sessionId: string, requests: Array<{ index?: number; field?: string; value: string }>): Promise<FindFieldsResult> {
+  const expression = `window.__redhand.findFields(${JSON.stringify(requests)})`;
+  const raw = await cdp.evaluate(sessionId, expression);
+  const parsed = findFieldsResultSchema.safeParse(unwrapEvaluate(raw, "findFields"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor findFields failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Structured extraction (tables → header-keyed rows, cards → field maps). */
+export async function extract(cdp: CdpClient, sessionId: string, spec: { selector?: string; anchorIndex?: number; limit?: number }): Promise<ExtractResult> {
+  const expression = `window.__redhand.extract(${JSON.stringify(spec)})`;
+  const raw = await cdp.evaluate(sessionId, expression);
+  const value = unwrapEvaluate(raw, "extract") as ExtractResult | { error: string };
+  if (value && typeof value === "object" && "error" in value && typeof value.error === "string") {
+    throw new RedhandError("VALIDATION", value.error, { spec });
+  }
+  const parsed = extractResultSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor extract failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Evaluate await-conditions (text present/gone, selector count) page-side. */
+export async function checkAwait(cdp: CdpClient, sessionId: string, spec: { text?: string; gone?: string; selector?: string }): Promise<CheckAwaitResult> {
+  const expression = `window.__redhand.checkAwait(${JSON.stringify(spec)})`;
+  const raw = await cdp.evaluate(sessionId, expression);
+  const parsed = checkAwaitResultSchema.safeParse(unwrapEvaluate(raw, "checkAwait"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor checkAwait failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** DOM-level click fallback for occluded/background tabs (isTrusted=false). */
+export async function domClick(cdp: CdpClient, sessionId: string, index: number): Promise<DomClickResult> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.domClick(${index})`);
+  const parsed = domClickResultSchema.safeParse(unwrapEvaluate(raw, "domClick"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor domClick failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Draw a temporary highlight outline around an indexed element. */
+export async function highlight(cdp: CdpClient, sessionId: string, index: number): Promise<HighlightResult> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.highlight(${index})`);
+  const parsed = highlightResultSchema.safeParse(unwrapEvaluate(raw, "highlight"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor highlight failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Remove the highlight outline. */
+export async function unhighlight(cdp: CdpClient, sessionId: string): Promise<void> {
+  await cdp.evaluate(sessionId, "window.__redhand.unhighlight()");
 }
 
 export interface SnapshotDiff {
@@ -133,9 +213,25 @@ export function renderSnapshot(elements: RedhandElement[]): string {
     const rolePart = el.role ? ` [${el.role}]` : "";
     const textPart = el.text ? ` "${el.text}"` : el.ariaLabel ? ` "${el.ariaLabel}"` : el.placeholder ? ` (placeholder: ${el.placeholder})` : "";
     const disabledPart = el.disabled === true ? " [disabled]" : "";
-    return `${el.index} <${el.tag}${rolePart}>${textPart} ${rectPart}${disabledPart}`;
+    const containerPart = el.inShadow && el.inFrame ? " (shadow+frame)" : el.inShadow ? " (shadow)" : el.inFrame ? " (frame)" : "";
+    return `${el.index} <${el.tag}${rolePart}>${textPart} ${rectPart}${disabledPart}${containerPart}`;
   });
   return lines.join("\n");
+}
+
+/** Piercing footer rendered under snapshots — what was pierced, what was not. */
+export function renderPiercing(report: SnapshotEnvelope["piercing"]): string {
+  const parts: string[] = [];
+  if (report.shadowRoots > 0) {
+    parts.push(`${report.shadowRoots} shadow root(s) pierced (${report.closedShadowRoots} closed)`);
+  }
+  if (report.sameOriginFrames > 0) {
+    parts.push(`${report.sameOriginFrames} same-origin iframe(s) descended`);
+  }
+  if (report.crossOriginFramesSkipped > 0) {
+    parts.push(`${report.crossOriginFramesSkipped} cross-origin iframe(s) skipped (not same-origin — content inaccessible by design)`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "no shadow roots or iframes on page";
 }
 
 /** Current executor version marker (bumped together with the executor package). */

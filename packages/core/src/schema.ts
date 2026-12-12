@@ -55,6 +55,8 @@ export const elementSchema = z.object({
   placeholder: z.string().max(200).optional(),
   href: z.string().max(500).optional(),
   disabled: z.boolean().optional(),
+  inShadow: z.boolean().optional(),
+  inFrame: z.boolean().optional(),
   rect: rectSchema,
 });
 
@@ -63,6 +65,97 @@ export type RedhandElement = z.infer<typeof elementSchema>;
 export const snapshotSchema = z.array(elementSchema).max(1500);
 
 export type Snapshot = z.infer<typeof snapshotSchema>;
+
+/** Piercing counters from one snapshot walk (shadow roots + same-origin iframes). */
+export const piercingReportSchema = z.object({
+  shadowRoots: z.number().int().min(0),
+  closedShadowRoots: z.number().int().min(0),
+  sameOriginFrames: z.number().int().min(0),
+  crossOriginFramesSkipped: z.number().int().min(0),
+});
+
+export type PiercingReport = z.infer<typeof piercingReportSchema>;
+
+/** Executor snapshot() envelope: elements plus the piercing report. */
+export const snapshotEnvelopeSchema = z.object({
+  elements: snapshotSchema,
+  piercing: piercingReportSchema,
+});
+
+export type SnapshotEnvelope = z.infer<typeof snapshotEnvelopeSchema>;
+
+/** One per-field result of executor findFields (browser_fill matching). */
+export const findFieldMatchSchema = z.object({
+  request: z.number().int().min(0),
+  ok: z.boolean(),
+  index: z.number().int().min(1).optional(),
+  matchedBy: z.string().max(64).optional(),
+  tag: z.string().max(32).optional(),
+  fieldType: z.string().max(32).optional(),
+  checked: z.boolean().optional(),
+  error: z.string().max(300).optional(),
+});
+
+export type FieldMatch = z.infer<typeof findFieldMatchSchema>;
+
+export const findFieldsResultSchema = z.object({
+  matches: z.array(findFieldMatchSchema).max(200),
+});
+
+export type FindFieldsResult = z.infer<typeof findFieldsResultSchema>;
+
+/** Executor extract() result: tables as header-keyed rows, cards as field maps. */
+export const extractResultSchema = z.object({
+  selector: z.string().max(500),
+  matched: z.number().int().min(0),
+  truncated: z.boolean(),
+  tables: z
+    .array(
+      z.object({
+        headers: z.array(z.string().max(200)).optional(),
+        rows: z
+          .array(
+            z.union([
+              z.array(z.string().max(200)),
+              z.record(z.string().max(80), z.string().max(200)),
+            ]),
+          )
+          .max(500),
+      }),
+    )
+    .max(50),
+  records: z.array(z.record(z.string().max(80), z.string().max(200))).max(1000),
+});
+
+export type ExtractResult = z.infer<typeof extractResultSchema>;
+
+/** Executor checkAwait() result: per-condition state at poll time. */
+export const checkAwaitResultSchema = z.object({
+  url: z.string().max(2000),
+  textPresent: z.boolean().optional(),
+  textGone: z.boolean().optional(),
+  selectorCount: z.number().int().min(0).optional(),
+  selectorError: z.string().max(300).optional(),
+});
+
+export type CheckAwaitResult = z.infer<typeof checkAwaitResultSchema>;
+
+/** Executor domClick() result — the occluded-tab fallback path. */
+export const domClickResultSchema = z.object({
+  ok: z.boolean(),
+  defaultPrevented: z.boolean().optional(),
+  error: z.string().max(300).optional(),
+});
+
+export type DomClickResult = z.infer<typeof domClickResultSchema>;
+
+/** Executor highlight() result. */
+export const highlightResultSchema = z.object({
+  done: z.boolean(),
+  rect: rectSchema.optional(),
+});
+
+export type HighlightResult = z.infer<typeof highlightResultSchema>;
 
 /** Result envelope of Runtime.evaluate with returnByValue:true. */
 export const evaluateResultSchema = z.object({

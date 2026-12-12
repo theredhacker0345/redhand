@@ -10,8 +10,11 @@ import {
   selectOption as coreSelectOption,
   snapshot as coreSnapshot,
   renderSnapshot,
+  renderPiercing,
   type RedhandElement,
   type SnapshotDiff,
+  type SnapshotEnvelope,
+  type PiercingReport,
   type TargetInfo,
 } from "@redhand/core";
 import { Rng, cadence, dwell, mousePath, type Point } from "@redhand/humanize";
@@ -324,13 +327,18 @@ export class BrowserSession {
   }
 
   /** Indexed snapshot of interactive elements, rendered for LLM consumption. */
-  async snapshot(): Promise<{ elements: RedhandElement[]; rendered: string; diff: SnapshotDiff | null }> {
+  async snapshot(): Promise<{
+    elements: RedhandElement[];
+    rendered: string;
+    diff: SnapshotDiff | null;
+    piercing: PiercingReport;
+  }> {
     if (this.sessionId === null) {
       throw new RedhandError("NOT_ATTACHED", "No tab attached");
     }
-    let elements: RedhandElement[];
+    let envelope: SnapshotEnvelope;
     try {
-      elements = await coreSnapshot(this.cdp, this.sessionId);
+      envelope = await coreSnapshot(this.cdp, this.sessionId);
     } catch (err) {
       // Navigation replaces the document and clears the executor — reinstall,
       // but bound the retries: repeated failure means the page is hostile.
@@ -342,7 +350,7 @@ export class BrowserSession {
           );
         }
         await this.ensureExecutor();
-        elements = await coreSnapshot(this.cdp, this.sessionId);
+        envelope = await coreSnapshot(this.cdp, this.sessionId);
       } else {
         throw err;
       }
@@ -352,11 +360,13 @@ export class BrowserSession {
       throw new RedhandError("TAMPERING", "Page locked or replaced the redhand executor API — snapshot cannot be trusted");
     }
     this.reinstallBudget = 3;
+    const elements = envelope.elements;
     const diff = diffSnapshots(this.lastSnapshot, elements);
     this.lastSnapshot = elements;
     await this.announce("viewed");
     void this.broadcastToast(`viewing: ${this.primaryTitle}`).catch(() => undefined);
-    return { elements, rendered: renderSnapshot(elements), diff };
+    const rendered = `${renderSnapshot(elements)}\n== PIERCING == ${renderPiercing(envelope.piercing)}`;
+    return { elements, rendered, diff, piercing: envelope.piercing };
   }
 
   private lastSnapshot: RedhandElement[] = [];

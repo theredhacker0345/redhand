@@ -7,7 +7,7 @@
  * context via Runtime.evaluate or Page.addScriptToEvaluateOnNewDocument.
  */
 
-export const EXECUTOR_VERSION = "0.1.1";
+export const EXECUTOR_VERSION = "0.3.0";
 
 export const EXECUTOR_SOURCE = `
 (function () {
@@ -20,6 +20,8 @@ export const EXECUTOR_SOURCE = `
   var IMG_MIN_SIZE = 28;
   var TEXT_LIMIT = 80;
   var registry = {};
+  var offsets = {};
+  var nextFreshIndex = 1;
   var tampered = false;
 
   var BLACKLIST = {
@@ -304,11 +306,92 @@ export const EXECUTOR_SOURCE = `
     return { done: true };
   }
 
+  /* ---------- piercing state (shadow roots + same-origin iframes) ---------- */
+
+  /* Every shadow root created after executor install — open AND closed.
+     el.shadowRoot reveals open roots; closed roots are only visible here. */
+  var shadowRoots = [];
+  /* Nodes carrying data-redhand-id from the last snapshot (any tree). */
+  var annotated = [];
+  /* Same-origin frame documents discovered by the latest walk. */
+  var frameDocs = [];
+  /* Element→offset registry entries from the latest walk (composed rects). */
+  var walkOffsets = [];
+  var piercing = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
+  var MAX_PIERCE_DEPTH = 24;
+  var MAX_SHADOW_ROOTS = 500;
+  var MAX_WALK_OFFSETS = 6000;
+
+  /* Record every shadow root the page creates — including CLOSED roots, which
+     el.shadowRoot can never reveal. addScriptToEvaluateOnNewDocument installs
+     this before any page script runs, so the patch sees all of them. */
+  function patchAttachShadow() {
+    if (!window.Element || typeof Element.prototype.attachShadow !== 'function') { return; }
+    var existing = Element.prototype.attachShadow;
+    if (existing.__redhandPatch) {
+      /* Executor re-evaluated in the same document: adopt the live registry. */
+      shadowRoots = existing.__redhandPatch.roots;
+      return;
+    }
+    var original = existing;
+    var patched = function (init) {
+      var root = original.call(this, init);
+      try {
+        if (root && shadowRoots.indexOf(root) === -1 && shadowRoots.length < MAX_SHADOW_ROOTS) {
+          shadowRoots.push(root);
+        }
+      } catch (err) { /* recording must never alter page behavior */ }
+      return root;
+    };
+    patched.__redhandPatch = { roots: shadowRoots };
+    try {
+      Element.prototype.attachShadow = patched;
+    } catch (err) { /* prototype locked — open roots still pierce via el.shadowRoot */ }
+  }
+
+  function registeredRootOf(el) {
+    var open = null;
+    try { open = el.shadowRoot; } catch (err) { open = null; }
+    if (open) { return open; }
+    for (var i = 0; i < shadowRoots.length; i++) {
+      if (shadowRoots[i].host === el) { return shadowRoots[i]; }
+    }
+    return null;
+  }
+
+  function rootIsLive(root) {
+    try { return !root.host || root.host.isConnected !== false; } catch (err) { return false; }
+  }
+
+  /* Cross-document-safe computed style (iframe elements live in another realm). */
+  function styleOf(el) {
+    var win = window;
+    try {
+      if (el.ownerDocument && el.ownerDocument.defaultView) { win = el.ownerDocument.defaultView; }
+      return win.getComputedStyle(el);
+    } catch (err) { return null; }
+  }
+
+  function rememberFrameDoc(doc) {
+    if (frameDocs.indexOf(doc) === -1) { frameDocs.push(doc); }
+  }
+
+  /* Top document + live shadow roots + discovered same-origin frame docs. */
+  function piercedContainers() {
+    var out = [document];
+    for (var i = 0; i < shadowRoots.length; i++) {
+      if (rootIsLive(shadowRoots[i])) { out.push(shadowRoots[i]); }
+    }
+    for (var j = 0; j < frameDocs.length; j++) {
+      if (frameDocs[j].documentElement) { out.push(frameDocs[j]); }
+    }
+    return out;
+  }
+
   /* ---------- element discovery ---------- */
 
   function isVisible(el) {
-    var cs = null;
-    try { cs = window.getComputedStyle(el); } catch (err) { cs = null; }
+    var cs = styleOf(el);
     if (!cs) { return false; }
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') { return false; }
     var r = el.getBoundingClientRect();
@@ -327,33 +410,112 @@ export const EXECUTOR_SOURCE = `
     if (role && CLICKABLE_ROLES[role.toLowerCase()]) { return true; }
     if (el.hasAttribute('onclick') || el.hasAttribute('jsaction') || el.hasAttribute('ng-click')) { return true; }
     if (el.isContentEditable) { return true; }
-    var cs = null;
-    try { cs = window.getComputedStyle(el); } catch (err) { cs = null; }
+    var cs = styleOf(el);
     if (cs && cs.cursor === 'pointer') { return true; }
     var ti = el.getAttribute('tabindex');
     if (ti !== null && ti !== '' && Number(ti) >= 0) { return true; }
     return false;
   }
 
-  function collectCandidates() {
-    var root = document.body || document.documentElement;
-    if (!root) { return []; }
-    var all = root.querySelectorAll('*');
-    var out = [];
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      if (!el || !el.tagName) { continue; }
-      var tag = el.tagName.toUpperCase();
-      if (BLACKLIST[tag]) { continue; }
+  /* Composed viewport-space rect for a walk record (frame elements carry the
+     iframe's offset so coordinates are directly dispatchable at top level). */
+  function rectOf(rec) {
+    var r = rec.el.getBoundingClientRect();
+    return {
+      left: r.left + rec.ox,
+      top: r.top + rec.oy,
+      right: r.right + rec.ox,
+      bottom: r.bottom + rec.oy,
+      width: r.width,
+      height: r.height
+    };
+  }
+
+  function roundedRect(r) {
+    return {
+      x: Math.round(r.left * 100) / 100,
+      y: Math.round(r.top * 100) / 100,
+      width: Math.round(r.width * 100) / 100,
+      height: Math.round(r.height * 100) / 100
+    };
+  }
+
+  function visitElement(el, offset, depth, ctx, out) {
+    if (!el || !el.tagName) { return; }
+    if (walkOffsets.length < MAX_WALK_OFFSETS) {
+      walkOffsets.push({ el: el, ox: offset.x, oy: offset.y });
+    }
+    var tag = el.tagName.toUpperCase();
+    if (tag === 'IFRAME') {
+      visitFrame(el, offset, depth, out);
+      return;
+    }
+    var root = registeredRootOf(el);
+    if (root && rootIsLive(root)) {
+      piercing.shadowRoots = piercing.shadowRoots + 1;
+      if (root.mode === 'closed') { piercing.closedShadowRoots = piercing.closedShadowRoots + 1; }
+      walkContainer(root, offset, depth + 1, { inShadow: 1, inFrame: ctx.inFrame }, out);
+    }
+    var canHost = !BLACKLIST[tag];
+    if (canHost) {
       var clickable = isClickable(el);
       var isImg = tag === 'IMG';
-      if (!clickable) {
-        if (!isImg) { continue; }
-        if (el.offsetWidth < IMG_MIN_SIZE || el.offsetHeight < IMG_MIN_SIZE) { continue; }
+      var eligible = clickable || (isImg && el.offsetWidth >= IMG_MIN_SIZE && el.offsetHeight >= IMG_MIN_SIZE);
+      if (eligible && isVisible(el) && out.length < COLLECT_CAP) {
+        out.push({
+          el: el,
+          ox: offset.x,
+          oy: offset.y,
+          inShadow: ctx.inShadow ? true : false,
+          inFrame: ctx.inFrame ? true : false
+        });
       }
-      if (!isVisible(el)) { continue; }
-      out.push(el);
-      if (out.length >= COLLECT_CAP) { break; }
+    }
+    /* ALWAYS descend into light-DOM children — slot-projected content and
+       interactive grandchildren live under non-candidate containers too. */
+    if (canHost && out.length < COLLECT_CAP) {
+      walkContainer(el, offset, depth + 1, ctx, out);
+    }
+  }
+
+  function visitFrame(el, offset, depth, out) {
+    if (depth > MAX_PIERCE_DEPTH) { return; }
+    var doc = null;
+    try { doc = el.contentDocument; } catch (err) { doc = null; }
+    /* Cross-origin frames yield null (or throw) — skipped safely, counted. */
+    if (!doc || !doc.documentElement) {
+      piercing.crossOriginFramesSkipped = piercing.crossOriginFramesSkipped + 1;
+      return;
+    }
+    piercing.sameOriginFrames = piercing.sameOriginFrames + 1;
+    rememberFrameDoc(doc);
+    var r = el.getBoundingClientRect();
+    var childOffset = { x: offset.x + r.left, y: offset.y + r.top };
+    walkContainer(doc, childOffset, depth + 1, { inShadow: 0, inFrame: 1 }, out);
+  }
+
+  function walkContainer(container, offset, depth, ctx, out) {
+    if (depth > MAX_PIERCE_DEPTH) { return; }
+    var kids = null;
+    try { kids = container.children; } catch (err) { kids = null; }
+    if (!kids) { return; }
+    for (var i = 0; i < kids.length; i++) {
+      if (out.length >= COLLECT_CAP) { return; }
+      visitElement(kids[i], offset, depth, ctx, out);
+    }
+  }
+
+  function collectCandidates() {
+    var out = [];
+    piercing.shadowRoots = 0;
+    piercing.closedShadowRoots = 0;
+    piercing.sameOriginFrames = 0;
+    piercing.crossOriginFramesSkipped = 0;
+    walkOffsets = [];
+    frameDocs = [];
+    var root = document.body || document.documentElement;
+    if (root) {
+      walkContainer(root, { x: 0, y: 0 }, 0, { inShadow: 0, inFrame: 0 }, out);
     }
     return out;
   }
@@ -364,7 +526,7 @@ export const EXECUTOR_SOURCE = `
     var areas = [];
     var dropped = [];
     for (var i = 0; i < els.length; i++) {
-      var r = els[i].getBoundingClientRect();
+      var r = rectOf(els[i]);
       rects.push(r);
       areas.push(r.width * r.height);
       dropped.push(false);
@@ -380,8 +542,8 @@ export const EXECUTOR_SOURCE = `
         var minArea = Math.min(areas[a], areas[b]);
         if (minArea <= 0) { continue; }
         if (inter / minArea > OVERLAP_RATIO) {
-          var aTag = els[a].tagName.toUpperCase();
-          var bTag = els[b].tagName.toUpperCase();
+          var aTag = els[a].el.tagName.toUpperCase();
+          var bTag = els[b].el.tagName.toUpperCase();
           var aTagged = !!CLICKABLE_TAGS[aTag];
           var bTagged = !!CLICKABLE_TAGS[bTag];
           if (aTagged !== bTagged) {
@@ -455,26 +617,28 @@ export const EXECUTOR_SOURCE = `
 
   function snapshot() {
     ensureOverlay();
+    patchAttachShadow();
     var cands = collectCandidates();
     cands = pruneOverlap(cands);
     var filtered = [];
     for (var i = 0; i < cands.length; i++) {
-      var r = cands[i].getBoundingClientRect();
+      var r = rectOf(cands[i]);
       if (!inViewport(r)) { continue; }
       filtered.push(cands[i]);
       if (filtered.length >= MAX_CANDIDATES) { break; }
     }
-    document.querySelectorAll('[' + INDEX_ATTR + ']').forEach(function (prev) {
-      prev.removeAttribute(INDEX_ATTR);
-    });
+    clearAnnotations();
     registry = {};
+    offsets = {};
     var out = [];
     var index = 1;
     for (var j = 0; j < filtered.length; j++) {
-      var el = filtered[j];
+      var rec = filtered[j];
+      var el = rec.el;
       el.setAttribute(INDEX_ATTR, String(index));
+      annotated.push(el);
       registry[index] = el;
-      var rect = el.getBoundingClientRect();
+      offsets[index] = { x: rec.ox, y: rec.oy };
       var role = el.getAttribute('role');
       var entry = {
         index: index,
@@ -483,19 +647,39 @@ export const EXECUTOR_SOURCE = `
         text: visibleText(el) || undefined,
         ariaLabel: (el.getAttribute('aria-label') || '').slice(0, 200) || undefined,
         placeholder: (el.getAttribute('placeholder') || '').slice(0, 200) || undefined,
-        href: el.tagName === 'A' ? el.getAttribute('href') || undefined : undefined,
+        href: el.tagName === 'A' ? scrubHref(el.getAttribute('href')) || undefined : undefined,
         disabled: el.disabled === true ? true : undefined,
-        rect: {
-          x: Math.round(rect.left * 100) / 100,
-          y: Math.round(rect.top * 100) / 100,
-          width: Math.round(rect.width * 100) / 100,
-          height: Math.round(rect.height * 100) / 100
-        }
+        inShadow: rec.inShadow ? true : undefined,
+        inFrame: rec.inFrame ? true : undefined,
+        rect: roundedRect(rectOf(rec))
       };
       out.push(entry);
       index = index + 1;
     }
-    return out;
+    nextFreshIndex = index;
+    return { elements: out, piercing: piercingReport() };
+  }
+
+  function piercingReport() {
+    return {
+      shadowRoots: piercing.shadowRoots,
+      closedShadowRoots: piercing.closedShadowRoots,
+      sameOriginFrames: piercing.sameOriginFrames,
+      crossOriginFramesSkipped: piercing.crossOriginFramesSkipped
+    };
+  }
+
+  function clearAnnotations() {
+    for (var i = 0; i < annotated.length; i++) {
+      try { annotated[i].removeAttribute(INDEX_ATTR); } catch (err) { /* detached node */ }
+    }
+    annotated = [];
+  }
+
+  /* Magic-link/tokened hrefs never leave the page unscrubbed. */
+  function scrubHref(href) {
+    if (!href) { return href; }
+    return String(href).replace(/([?&](?:token|api[-_]?key|apikey|secret|access[-_]?token|refresh[-_]?token|session[-_]?id|sid|auth|password|sig(?:nature)?)=)[^&]*/gi, '$1[REDACTED]');
   }
 
   /* Element lookup reads the CLOSURE registry, not the DOM attribute — a
@@ -511,10 +695,16 @@ export const EXECUTOR_SOURCE = `
   function liveRect(i) {
     var el = element(i);
     if (!el) { return { rect: null }; }
+    /* Stale index after navigation/DOM removal: a detached element reports a
+       0x0 rect — surface null so the driver raises NOT_ATTACHED instead of
+       clicking the top-left corner. */
+    if (el.isConnected === false) { return { rect: null }; }
     var r = el.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) { return { rect: null }; }
+    var off = offsets[i] || { x: 0, y: 0 };
     return { rect: {
-      x: Math.round(r.left * 100) / 100,
-      y: Math.round(r.top * 100) / 100,
+      x: Math.round((r.left + off.x) * 100) / 100,
+      y: Math.round((r.top + off.y) * 100) / 100,
       width: Math.round(r.width * 100) / 100,
       height: Math.round(r.height * 100) / 100
     } };
@@ -534,6 +724,12 @@ export const EXECUTOR_SOURCE = `
       if (typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
       }
+      /* The element may live inside an iframe — bring the frame itself into
+         the parent viewport too, or the composed rect still points offscreen. */
+      var win = el.ownerDocument && el.ownerDocument.defaultView;
+      if (win && win !== window && win.frameElement && win.frameElement.scrollIntoView) {
+        win.frameElement.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
     } catch (err) {
       return { done: false };
     }
@@ -549,9 +745,383 @@ export const EXECUTOR_SOURCE = `
   }
 
   function clear() {
-    document.querySelectorAll('[' + INDEX_ATTR + ']').forEach(function (prev) {
-      prev.removeAttribute(INDEX_ATTR);
-    });
+    clearAnnotations();
+    return { done: true };
+  }
+
+  /* ---------- form field matching (browser_fill) ---------- */
+
+  var SKIP_FILL_TYPES = { hidden: 1, file: 1, button: 1, submit: 1, reset: 1, image: 1 };
+
+  /* Fill matches VISIBLE form fields only — invisible fields cannot take
+     trusted typed input (focus() is a no-op on display:none), so filling
+     them would silently do nothing. Hidden token fields belong to
+     browser_evaluate, deliberately. */
+  function collectFormFields() {
+    var out = [];
+    for (var i = 0; i < walkOffsets.length; i++) {
+      var el = walkOffsets[i].el;
+      var tag = el.tagName ? el.tagName.toUpperCase() : '';
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') { continue; }
+      if (tag === 'INPUT' && SKIP_FILL_TYPES[String(el.type || '').toLowerCase()]) { continue; }
+      if (!isVisible(el)) { continue; }
+      out.push(el);
+      if (out.length >= 500) { break; }
+    }
+    return out;
+  }
+
+  function labelTextOf(el) {
+    var id = el.id;
+    if (id) {
+      try {
+        var labels = (el.ownerDocument || document).querySelectorAll('label[for="' + String(id).replace(/"/g, '') + '"]');
+        if (labels.length > 0) { return String(labels[0].textContent || '').trim(); }
+      } catch (err) { /* malformed id — fall through */ }
+    }
+    var node = el;
+    for (var i = 0; i < 4 && node; i++) {
+      node = node.parentElement;
+      if (node && node.tagName === 'LABEL') { return String(node.textContent || '').trim(); }
+    }
+    return '';
+  }
+
+  function fieldMatchKeys(el) {
+    return [
+      { key: 'label', value: labelTextOf(el) },
+      { key: 'aria-label', value: el.getAttribute('aria-label') || '' },
+      { key: 'name', value: el.getAttribute('name') || el.name || '' },
+      { key: 'id', value: el.id || '' },
+      { key: 'placeholder', value: el.getAttribute('placeholder') || '' }
+    ];
+  }
+
+  function indexOfElement(el) {
+    for (var key in registry) {
+      if (registry[key] === el) { return Number(key); }
+    }
+    for (var j = 0; j < walkOffsets.length; j++) {
+      if (walkOffsets[j].el === el) {
+        var idx = nextFreshIndex;
+        nextFreshIndex = nextFreshIndex + 1;
+        registry[idx] = el;
+        offsets[idx] = { x: walkOffsets[j].ox, y: walkOffsets[j].oy };
+        return idx;
+      }
+    }
+    return null;
+  }
+
+  function radioGroupOf(matches) {
+    var name = matches[0].field.getAttribute('name') || '';
+    for (var i = 0; i < matches.length; i++) {
+      if ((matches[i].field.getAttribute('name') || '') !== name) { return null; }
+    }
+    return name;
+  }
+
+  function fieldRecord(request, field, matchedBy) {
+    var idx = indexOfElement(field);
+    if (idx === null) {
+      return { request: request, ok: false, error: 'matched field is unreachable for input' };
+    }
+    var rec = {
+      request: request,
+      ok: true,
+      index: idx,
+      matchedBy: matchedBy,
+      tag: field.tagName.toLowerCase(),
+      fieldType: field.tagName === 'INPUT' ? String(field.type || 'text') : field.tagName.toLowerCase()
+    };
+    if (field.tagName === 'INPUT' && rec.fieldType === 'checkbox') { rec.checked = field.checked === true; }
+    return rec;
+  }
+
+  /* Match one fill request against the visible field inventory. Radios are
+     group-resolved: several radios sharing a name + label match collapse to
+     the one whose value equals the requested value. */
+  function matchOneField(request, ri, fields) {
+    if (typeof request.index === 'number') {
+      var byIndex = element(request.index);
+      if (!byIndex) { return { request: ri, ok: false, error: 'no element at index ' + request.index }; }
+      var it = byIndex.tagName.toUpperCase();
+      if (it !== 'INPUT' && it !== 'TEXTAREA' && it !== 'SELECT') {
+        return { request: ri, ok: false, error: 'index ' + request.index + ' is not a form field (< ' + byIndex.tagName.toLowerCase() + '>)' };
+      }
+      return fieldRecord(ri, byIndex, 'index');
+    }
+    var q = String(request.field === undefined ? '' : request.field).trim().toLowerCase();
+    if (!q) { return { request: ri, ok: false, error: 'fill request needs "field" or "index"' }; }
+    var exact = [];
+    var partial = [];
+    for (var f = 0; f < fields.length; f++) {
+      var keys = fieldMatchKeys(fields[f]);
+      var best = null;
+      for (var k = 0; k < keys.length; k++) {
+        var value = String(keys[k].value || '').trim().toLowerCase();
+        if (!value) { continue; }
+        if (value === q) { best = { field: fields[f], key: keys[k].key }; break; }
+        if (value.indexOf(q) !== -1 && best === null) { best = { field: fields[f], key: keys[k].key + '~contains' }; }
+      }
+      if (!best) { continue; }
+      if (best.key.indexOf('~contains') !== -1) { partial.push(best); } else { exact.push(best); }
+    }
+    var pool = exact.length > 0 ? exact : partial;
+    var suffix = exact.length > 0 ? '' : '~contains';
+    if (pool.length === 0) {
+      return { request: ri, ok: false, error: 'no visible field matches "' + q + '" (searched label, aria-label, name, id, placeholder)' };
+    }
+    var allRadios = true;
+    for (var m = 0; m < pool.length; m++) {
+      if (!(pool[m].field.tagName === 'INPUT' && String(pool[m].field.type).toLowerCase() === 'radio')) { allRadios = false; break; }
+    }
+    if (pool.length > 1 && allRadios) {
+      var groupName = radioGroupOf(pool);
+      if (groupName !== null) {
+        for (var g = 0; g < pool.length; g++) {
+          if (String(pool[g].field.value) === String(request.value)) {
+            return fieldRecord(ri, pool[g].field, 'radio-group:' + groupName);
+          }
+        }
+        return { request: ri, ok: false, error: 'no radio option with value "' + String(request.value) + '" in group "' + groupName + '"' };
+      }
+    }
+    if (pool.length > 1) {
+      return { request: ri, ok: false, error: 'ambiguous: ' + pool.length + ' fields match "' + q + '" — use explicit indices' };
+    }
+    var chosen = pool[0];
+    if (chosen.field.tagName === 'INPUT' && String(chosen.field.type).toLowerCase() === 'radio' && String(chosen.field.value) !== String(request.value)) {
+      return { request: ri, ok: false, error: 'radio value mismatch: field value is "' + String(chosen.field.value) + '", request wants "' + String(request.value) + '"' };
+    }
+    return fieldRecord(ri, chosen.field, chosen.key.replace('~contains', '') + suffix);
+  }
+
+  function findFields(requests) {
+    collectCandidates();
+    var fields = collectFormFields();
+    var matches = [];
+    for (var i = 0; i < requests.length; i++) {
+      matches.push(matchOneField(requests[i] || {}, i, fields));
+    }
+    return { matches: matches };
+  }
+
+  /* ---------- structured extraction (browser_extract) ---------- */
+
+  function cellText(node) {
+    var t = String(node.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (PEM_PATTERN.test(t) || TOKEN_SHAPE.test(t)) { return REDACTED; }
+    var dense = t.replace(/\\s+/g, '');
+    if (dense.length > 60 && /^[A-Za-z0-9_+=\\/.:@-]+$/.test(dense)) { return REDACTED; }
+    return t.slice(0, 200);
+  }
+
+  function tableOf(table) {
+    var all = [];
+    var rows = table.rows || table.querySelectorAll('tr');
+    for (var i = 0; i < rows.length; i++) { all.push(rows[i]); }
+    var headerRow = null;
+    try {
+      var thead = table.tHead || table.querySelector('thead');
+      if (thead) {
+        var hrows = thead.rows || thead.querySelectorAll('tr');
+        if (hrows.length > 0) { headerRow = hrows[0]; }
+      }
+      if (!headerRow && all.length > 0 && all[0].cells && all[0].cells.length > 0 && all[0].cells[0].tagName === 'TH') {
+        headerRow = all[0];
+      }
+    } catch (err) { headerRow = null; }
+    var headers = [];
+    if (headerRow) {
+      for (var h = 0; h < headerRow.cells.length; h++) { headers.push(cellText(headerRow.cells[h])); }
+    }
+    var outRows = [];
+    for (var r = 0; r < all.length; r++) {
+      if (all[r] === headerRow) { continue; }
+      var cells = [];
+      for (var c = 0; c < all[r].cells.length; c++) { cells.push(cellText(all[r].cells[c])); }
+      if (headers.length > 0) {
+        var obj = {};
+        for (var k = 0; k < headers.length; k++) { obj[headers[k] || 'col' + k] = cells[k] !== undefined ? cells[k] : ''; }
+        outRows.push(obj);
+      } else {
+        outRows.push(cells);
+      }
+      if (outRows.length >= 500) { break; }
+    }
+    if (headers.length > 0) { return { headers: headers, rows: outRows }; }
+    return { rows: outRows };
+  }
+
+  /* One interactive "card" as a field map: element text + its form controls
+     (credential values redacted, same policy as snapshots). When the element
+     itself is a form control, its own entry is included. */
+  function fieldMapOf(el) {
+    var record = { tag: el.tagName.toLowerCase() };
+    var text = visibleText(el);
+    if (text) { record['text'] = text; }
+    var role = el.getAttribute('role');
+    if (role) { record['role'] = role; }
+    if (el.tagName === 'A' && el.getAttribute('href')) { record['href'] = scrubHref(el.getAttribute('href')); }
+    var links = [];
+    try { links = el.querySelectorAll('a[href]'); } catch (err) { links = []; }
+    var linkCount = Math.min(links.length, el.tagName === 'A' ? 0 : 3);
+    for (var li2 = 0; li2 < linkCount; li2++) {
+      var key2 = li2 === 0 ? 'href' : 'href:' + (li2 + 1);
+      record[key2] = scrubHref(links[li2].getAttribute('href'));
+    }
+    var fields = [];
+    try { fields = el.querySelectorAll('input,textarea,select'); } catch (err) { fields = []; }
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
+      fields = [el].concat(Array.prototype.slice.call(fields));
+    }
+    for (var i = 0; i < fields.length; i++) {
+      var f = fields[i];
+      if (f.tagName === 'INPUT' && SKIP_FILL_TYPES[String(f.type || '').toLowerCase()]) { continue; }
+      var key = f.name || f.getAttribute('aria-label') || f.getAttribute('placeholder') || f.id
+        || f.tagName.toLowerCase() + (f.tagName === 'INPUT' && f.type ? ':' + f.type : '');
+      var value;
+      if (isSensitiveField(f)) {
+        value = REDACTED;
+      } else if (f.tagName === 'SELECT' && f.selectedOptions && f.selectedOptions.length > 0) {
+        value = String(f.selectedOptions[0].textContent || '').trim();
+      } else {
+        value = String(f.value || '');
+      }
+      record[String(key).slice(0, 80)] = value.slice(0, 200);
+    }
+    return record;
+  }
+
+  function queryAllScoped(selector, anchor) {
+    var containers;
+    if (anchor) {
+      containers = [anchor];
+      var root = registeredRootOf(anchor);
+      if (root && rootIsLive(root)) { containers.push(root); }
+    } else {
+      containers = piercedContainers();
+    }
+    var out = [];
+    var capped = false;
+    for (var i = 0; i < containers.length; i++) {
+      var found;
+      try { found = containers[i].querySelectorAll(selector); } catch (err) {
+        return { error: 'invalid selector: ' + selector };
+      }
+      for (var j = 0; j < found.length; j++) {
+        out.push(found[j]);
+        if (out.length >= COLLECT_CAP) { capped = true; break; }
+      }
+      if (capped) { break; }
+    }
+    return { nodes: out, capped: capped };
+  }
+
+  function extract(spec) {
+    spec = spec || {};
+    var selector = typeof spec.selector === 'string' ? spec.selector : '';
+    var anchorEl = null;
+    if (spec.anchorIndex !== undefined && spec.anchorIndex !== null) {
+      anchorEl = element(spec.anchorIndex);
+      if (!anchorEl) { return { error: 'no element at anchor index ' + spec.anchorIndex }; }
+    }
+    if (!selector && !anchorEl) { return { error: 'extract needs a selector or an anchorIndex' }; }
+    collectCandidates();
+    if (anchorEl && !selector) {
+      return { selector: '', matched: 1, truncated: false, tables: [], records: [fieldMapOf(anchorEl)] };
+    }
+    var limit = typeof spec.limit === 'number' && spec.limit > 0 ? Math.min(spec.limit, 1000) : 200;
+    var q = queryAllScoped(selector, anchorEl);
+    if (q.error) { return q; }
+    var tables = [];
+    var records = [];
+    var matched = 0;
+    for (var i = 0; i < q.nodes.length && matched < limit; i++) {
+      if (q.nodes[i].tagName === 'TABLE') { tables.push(tableOf(q.nodes[i])); }
+      else { records.push(fieldMapOf(q.nodes[i])); }
+      matched = matched + 1;
+    }
+    return { selector: selector, matched: matched, truncated: q.nodes.length > matched, tables: tables, records: records };
+  }
+
+  /* ---------- condition checks (browser_await) ---------- */
+
+  function piercedHasText(text) {
+    var containers = piercedContainers();
+    for (var i = 0; i < containers.length; i++) {
+      if (containerTextOf(containers[i]).indexOf(text) !== -1) { return true; }
+    }
+    return false;
+  }
+
+  /* Document.textContent is null per spec — read the body for documents. */
+  function containerTextOf(container) {
+    try {
+      if (container.body) { return container.body.textContent || ''; }
+      return container.textContent || '';
+    } catch (err) { return ''; }
+  }
+
+  function checkAwait(spec) {
+    spec = spec || {};
+    var out = { url: String(window.location.href || '') };
+    if (typeof spec.text === 'string') { out.textPresent = piercedHasText(spec.text); }
+    if (typeof spec.gone === 'string') { out.textGone = !piercedHasText(spec.gone); }
+    if (typeof spec.selector === 'string') {
+      var q = queryAllScoped(spec.selector, null);
+      if (q.error) { out.selectorCount = 0; out.selectorError = q.error; }
+      else { out.selectorCount = q.nodes.length; }
+    }
+    return out;
+  }
+
+  /* ---------- DOM-level click fallback (occluded/background tabs) ---------- */
+
+  /* Trusted input dispatch can time out when the operated tab is occluded or
+     in a background window. This fallback clicks at the DOM level instead:
+     not isTrusted, but enough for most UIs — the driver surfaces it. */
+  function domClick(i) {
+    var el = element(i);
+    if (!el) { return { ok: false, error: 'no element at index ' + i }; }
+    try {
+      if (typeof el.scrollIntoView === 'function') { el.scrollIntoView({ block: 'center', behavior: 'instant' }); }
+      if (typeof el.focus === 'function') { el.focus(); }
+    } catch (err) { /* non-focusable targets are fine */ }
+    var doc = el.ownerDocument || document;
+    var win = doc.defaultView || window;
+    var Ctor = win.MouseEvent || window.MouseEvent;
+    var ev = new Ctor('click', { bubbles: true, cancelable: true });
+    try {
+      el.dispatchEvent(ev);
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+    return { ok: true, defaultPrevented: ev.defaultPrevented === true };
+  }
+
+  /* ---------- screenshot highlight ---------- */
+
+  var HIGHLIGHT_ID = 'redhand-highlight-overlay';
+
+  function highlight(i) {
+    var pos = liveRect(i);
+    if (!pos.rect) { return { done: false }; }
+    unhighlight();
+    var d = document.createElement('div');
+    d.id = HIGHLIGHT_ID;
+    d.setAttribute('style', 'position:fixed;z-index:2147483644;pointer-events:none;'
+      + 'left:' + (pos.rect.x - 3) + 'px;top:' + (pos.rect.y - 3) + 'px;'
+      + 'width:' + (pos.rect.width + 6) + 'px;height:' + (pos.rect.height + 6) + 'px;'
+      + 'border:2px solid #FF3B4E;border-radius:3px;box-shadow:0 0 0 2px rgba(255,59,78,.35)');
+    (document.body || document.documentElement).appendChild(d);
+    return { done: true, rect: pos.rect };
+  }
+
+  function unhighlight() {
+    var el = document.getElementById(HIGHLIGHT_ID);
+    if (el && el.parentNode) { el.parentNode.removeChild(el); }
     return { done: true };
   }
 
@@ -560,7 +1130,7 @@ export const EXECUTOR_SOURCE = `
      the property non-configurable trips the tampered flag — the driver
      surfaces it instead of silently operating on forged data. */
   var API = {
-    version: '0.1.1',
+    version: '0.3.0',
     snapshot: snapshot,
     element: element,
     liveRect: liveRect,
@@ -569,6 +1139,12 @@ export const EXECUTOR_SOURCE = `
     selectOption: selectOption,
     clear: clear,
     describe: describe,
+    findFields: findFields,
+    extract: extract,
+    checkAwait: checkAwait,
+    domClick: domClick,
+    highlight: highlight,
+    unhighlight: unhighlight,
     tagOf: function (i) {
       var el = element(i);
       return el ? el.tagName.toLowerCase() : '';
@@ -585,6 +1161,10 @@ export const EXECUTOR_SOURCE = `
     tabLabel: tabLabel,
     isTampered: function () { return tampered; }
   };
+  /* Install-time piercing patch: from this moment (document start) every
+     shadow root the page creates is recorded — open and closed. */
+  patchAttachShadow();
+
   try {
     Object.defineProperty(window, '__redhand', { value: API, writable: false, configurable: true });
   } catch (err) {

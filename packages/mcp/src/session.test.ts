@@ -4,6 +4,8 @@ import type { SocketLike } from "@redhand/core";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
+const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
+
 /** Fixture-driven socket: routes CDP methods to canned results (no real socket). */
 class RoutingSocket implements SocketLike {
   readonly sent: Array<Record<string, unknown>> = [];
@@ -63,10 +65,13 @@ describe("BrowserSession (fixture-driven)", () => {
         return {
           result: {
             type: "object",
-            value: [
-              { index: 1, tag: "button", text: "Sign in", rect: { x: 10, y: 20, width: 90, height: 30 } },
-              { index: 2, tag: "input", placeholder: "you@example.com", rect: { x: 10, y: 70, width: 220, height: 28 } },
-            ],
+            value: {
+              elements: [
+                { index: 1, tag: "button", text: "Sign in", rect: { x: 10, y: 20, width: 90, height: 30 } },
+                { index: 2, tag: "input", placeholder: "you@example.com", rect: { x: 10, y: 70, width: 220, height: 28 } },
+              ],
+              piercing: PIERCING_EMPTY,
+            },
           },
         };
       }
