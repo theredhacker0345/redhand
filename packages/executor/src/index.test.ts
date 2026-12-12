@@ -11,7 +11,8 @@ import { EXECUTOR_SOURCE, EXECUTOR_VERSION } from "./index.js";
  *  (data-x/y/w/h) with sensible defaults. Applied to the main window AND to
  *  fake frame documents (happy-dom's createHTMLDocument has its own realm). */
 function installRectPatch(win: Window): void {
-  (win.HTMLElement.prototype as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
+  const target = win as unknown as { HTMLElement: { prototype: Record<string, unknown> } };
+  target.HTMLElement.prototype.getBoundingClientRect =
     function (this: HTMLElement & { dataset: Record<string, string | undefined> }): DOMRect {
       const x = Number(this.dataset?.["x"] ?? 10);
       const y = Number(this.dataset?.["y"] ?? 20);
@@ -51,6 +52,12 @@ interface ExecutorApi {
   hideOverlay: () => { done: boolean };
   announce: (kind: string) => void;
   showToast: (line1: string, line2?: string) => void;
+  findFields: (requests: Array<Record<string, unknown>>) => { matches: Array<Record<string, unknown>> };
+  extract: (spec: Record<string, unknown>) => Record<string, unknown>;
+  checkAwait: (spec: Record<string, unknown>) => Record<string, unknown>;
+  domClick: (i: number) => { ok: boolean; defaultPrevented?: boolean; error?: string };
+  highlight: (i: number) => { done: boolean; rect?: Record<string, number> };
+  unhighlight: () => { done: boolean };
 }
 
 function api(): ExecutorApi {
@@ -495,8 +502,8 @@ describe("executor findFields (browser_fill matching)", () => {
     api().snapshot();
     const res = api().findFields([{ field: "amount", value: "5" }]);
     const m = (res.matches as Array<Record<string, unknown>>)[0];
-    expect(m["ok"]).toBe(false);
-    expect(m["error"]).toContain("ambiguous: 2 fields");
+    expect(m?.["ok"]).toBe(false);
+    expect(m?.["error"]).toContain("ambiguous: 2 fields");
   });
 
   it("resolves radio groups by value and reports checkbox state", () => {
@@ -530,8 +537,8 @@ describe("executor findFields (browser_fill matching)", () => {
     api().snapshot();
     const res = api().findFields([{ field: "color", value: "purple" }]);
     const m = (res.matches as Array<Record<string, unknown>>)[0];
-    expect(m["ok"]).toBe(false);
-    expect(m["error"]).toContain('no radio option with value "purple"');
+    expect(m?.["ok"]).toBe(false);
+    expect(m?.["error"]).toContain('no radio option with value "purple"');
   });
 
   it("does not match invisible fields (they cannot take trusted input)", () => {
@@ -542,8 +549,8 @@ describe("executor findFields (browser_fill matching)", () => {
     api().snapshot();
     const res = api().findFields([{ field: "ghost", value: "x" }]);
     const m = (res.matches as Array<Record<string, unknown>>)[0];
-    expect(m["ok"]).toBe(false);
-    expect(m["error"]).toContain("no visible field matches");
+    expect(m?.["ok"]).toBe(false);
+    expect(m?.["error"]).toContain("no visible field matches");
   });
 });
 
