@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CdpClient, type BrowserSession } from "@redhand/core";
+import { CdpClient } from "@redhand/core";
+import type { BrowserSession } from "../src/session.js";
 import type { BrowserHandle, FixtureServer } from "./harness.js";
 import { launchBrowser, probeLoopback, serveFixtures } from "./harness.js";
 

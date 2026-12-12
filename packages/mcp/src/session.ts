@@ -22,6 +22,7 @@ import {
   type SnapshotEnvelope,
   type PiercingReport,
   type ExtractResult,
+  type CheckAwaitResult,
   type Rect,
   type TargetInfo,
 } from "@redhand/core";
@@ -776,7 +777,7 @@ export class BrowserSession {
         if (err instanceof RedhandError && err.code === "VALIDATION" && this.reinstallBudget-- > 0) {
           await this.ensureExecutor();
           if (Date.now() >= deadline) {
-            break;
+            throw new RedhandError("TIMEOUT", `condition not met within ${timeoutMs}ms`, { spec, note: "executor reinstalled after navigation; deadline expired" });
           }
           continue;
         }
