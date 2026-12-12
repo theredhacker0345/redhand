@@ -14,11 +14,15 @@ import {
   findFields as coreFindFields,
   extract as coreExtract,
   checkAwait as coreCheckAwait,
+  domClick as coreDomClick,
+  highlight as coreHighlight,
+  unhighlight as coreUnhighlight,
   type RedhandElement,
   type SnapshotDiff,
   type SnapshotEnvelope,
   type PiercingReport,
   type ExtractResult,
+  type Rect,
   type TargetInfo,
 } from "@redhand/core";
 import { Rng, cadence, dwell, mousePath, type Point } from "@redhand/humanize";
@@ -180,6 +184,14 @@ export function parseKeySpec(spec: string): {
 const MAX_NETWORK_BUFFER = 1000;
 const MAX_CONSOLE_BUFFER = 1000;
 const MAX_DOWNLOAD_BUFFER = 200;
+/** Per-input-event timeout: background/occluded tabs can stall trusted
+ *  input dispatch indefinitely — fail fast into the DOM-level fallback. */
+const DEFAULT_INPUT_TIMEOUT_MS = 8_000;
+
+export interface BrowserSessionOptions {
+  /** Per-input-event timeout override (tests shrink this). */
+  inputTimeoutMs?: number;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -203,18 +215,20 @@ export class BrowserSession {
   private downloadsAvailable = false;
   private cursor: Point | null = null;
   private readonly rng: Rng = new Rng();
+  private readonly inputTimeoutMs: number;
   /** Lazily-attached sessions for OTHER page tabs (toast broadcast). */
   private readonly sideSessions = new Map<string, string>();
   /** Executor reinstall retries before declaring the page hostile. */
   private reinstallBudget = 3;
 
-  private constructor(cdp: CdpClient) {
+  private constructor(cdp: CdpClient, options: BrowserSessionOptions = {}) {
     this.cdp = cdp;
+    this.inputTimeoutMs = options.inputTimeoutMs ?? DEFAULT_INPUT_TIMEOUT_MS;
   }
 
   /** Test/embedding entry point — wrap an already-connected client. */
-  static fromClient(cdp: CdpClient): BrowserSession {
-    return new BrowserSession(cdp);
+  static fromClient(cdp: CdpClient, options: BrowserSessionOptions = {}): BrowserSession {
+    return new BrowserSession(cdp, options);
   }
 
   /** Discover the local CDP endpoint, connect, and attach to the first page target. */
@@ -514,7 +528,7 @@ export class BrowserSession {
       await this.cdp.send(
         "Input.dispatchMouseEvent",
         { type: "mouseMoved", x: pt.x, y: pt.y, buttons: 0 },
-        { sessionId: this.sessionId },
+        { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
       );
       this.cursor = { x: pt.x, y: pt.y };
     }
@@ -527,13 +541,13 @@ export class BrowserSession {
     await this.cdp.send(
       "Input.dispatchMouseEvent",
       { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: 1 },
-      { sessionId: this.sessionId },
+      { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
     );
     await sleep(this.rng.int(30, 80));
     await this.cdp.send(
       "Input.dispatchMouseEvent",
       { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: 1 },
-      { sessionId: this.sessionId },
+      { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
     );
     this.cursor = point;
   }
@@ -567,13 +581,35 @@ export class BrowserSession {
     return center;
   }
 
-  /** Click an indexed element with the requested humanize mode. */
-  async click(index: number, mode: HumanizeMode = "natural"): Promise<{ point: Point }> {
-    const point = await this.moveTo(index, mode);
-    await this.pressAndRelease(point);
-    await this.announce("watching");
-    void this.broadcastToast(`clicking "${this.labelFor(index)}"`, `in: ${this.primaryTitle}`).catch(() => undefined);
-    return { point };
+  /**
+   * Click an indexed element with the requested humanize mode. When trusted
+   * input dispatch times out (tab occluded or in a background window), the
+   * click falls back to a DOM-level event and says so — the state-after
+   * still tells the agent whether the click landed.
+   */
+  async click(index: number, mode: HumanizeMode = "natural"): Promise<{ point: Point | null; via: "input" | "dom"; warning?: string }> {
+    try {
+      const point = await this.moveTo(index, mode);
+      await this.pressAndRelease(point);
+      await this.announce("watching");
+      void this.broadcastToast(`clicking "${this.labelFor(index)}"`, `in: ${this.primaryTitle}`).catch(() => undefined);
+      return { point, via: "input" };
+    } catch (err) {
+      if (!(err instanceof RedhandError) || err.code !== "TIMEOUT") {
+        throw err;
+      }
+      if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+      const dom = await coreDomClick(this.cdp, this.sessionId, index);
+      if (!dom.ok) {
+        throw new RedhandError("PROTOCOL_ERROR", `DOM-level fallback click failed: ${dom.error ?? "unknown"}`, dom);
+      }
+      return {
+        point: null,
+        via: "dom",
+        warning:
+          "trusted input dispatch timed out (tab likely occluded or in a background window) — clicked at the DOM level instead (isTrusted=false); verify the effect in the state-after",
+      };
+    }
   }
 
   /** Hover an indexed element (move without pressing). */
@@ -767,15 +803,34 @@ export class BrowserSession {
     return raw.result.value;
   }
 
-  /** Capture a PNG screenshot with credential fields masked first. */
-  async screenshot(): Promise<string> {
+  /** Capture a PNG screenshot with credential fields masked first.
+   *  Options: clip to an indexed element's live rect; draw a temporary
+   *  highlight outline around an indexed element before capture. */
+  async screenshot(opts: { clipElementIndex?: number; highlightIndex?: number } = {}): Promise<string> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    let clip: Rect | null = null;
+    if (opts.clipElementIndex !== undefined) {
+      clip = await coreLiveRect(this.cdp, this.sessionId, opts.clipElementIndex);
+      if (clip === null) {
+        throw new RedhandError("NOT_ATTACHED", `Element index ${opts.clipElementIndex} no longer exists — take a new snapshot`);
+      }
+    }
+    if (opts.highlightIndex !== undefined) {
+      await coreHighlight(this.cdp, this.sessionId, opts.highlightIndex).catch(() => undefined);
+    }
     await this.cdp.evaluate(this.sessionId, "__redhand.maskSecrets()").catch(() => undefined);
     try {
-      const result = await this.cdp.send("Page.captureScreenshot", { format: "png" }, { sessionId: this.sessionId, schema: screenshotSchema });
+      const params: Record<string, unknown> = { format: "png" };
+      if (clip !== null) {
+        params.clip = { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 };
+      }
+      const result = await this.cdp.send("Page.captureScreenshot", params, { sessionId: this.sessionId, schema: screenshotSchema });
       return result.data;
     } finally {
       await this.cdp.evaluate(this.sessionId, "__redhand.unmask()").catch(() => undefined);
+      if (opts.highlightIndex !== undefined) {
+        await coreUnhighlight(this.cdp, this.sessionId).catch(() => undefined);
+      }
     }
   }
 

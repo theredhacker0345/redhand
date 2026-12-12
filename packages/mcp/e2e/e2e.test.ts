@@ -212,6 +212,23 @@ d("e2e: real CDP attach (headless Chromium)", () => {
     });
   });
 
+  it("browser_screenshot supports element clip and highlight plumbing", async () => {
+    const session = browser?.session;
+    await session?.navigate(fixtures!.url("/form.html"));
+    const snap = await session!.snapshot();
+    const submit = snap.elements.find((e) => e.text === "Save profile");
+    expect(submit).toBeDefined();
+    const clipped = await session!.screenshot({ clipElementIndex: submit!.index, highlightIndex: submit!.index });
+    expect(clipped.startsWith("iVBOR")).toBe(true); // PNG magic in base64
+    const full = await session!.screenshot();
+    expect(full.startsWith("iVBOR")).toBe(true);
+    // the highlight overlay must be removed after capture
+    const overlayGone = (await session!.evaluate(
+      "document.getElementById('redhand-highlight-overlay') === null",
+    )) as boolean;
+    expect(overlayGone).toBe(true);
+  });
+
   it("browser_console captures console noise and page errors, scrubbed", async () => {
     const session = browser?.session;
     await session?.navigate(fixtures!.url("/console-noise.html"));

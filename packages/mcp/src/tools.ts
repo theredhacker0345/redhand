@@ -81,7 +81,7 @@ export function toolDefinitions(): ToolDefinition[] {
     {
       name: "browser_click",
       description:
-        "Click an element by index. The cursor travels a humanized mouse path (Bezier curve with acceleration/deceleration, probabilistic overshoot-and-correct), dwells 150-400ms on the target, then presses with a trusted CDP input event. Returns the post-click state: updated snapshot diff (added/removed/changed elements), page URL, and every network request the click fired — API calls are correlated to the UI element automatically. Errors: NOT_ATTACHED if the index vanished after navigation (take a new snapshot); TAMPERING if the page swapped element identities (hostile page — leave it).",
+        "Click an element by index. The cursor travels a humanized mouse path (Bezier curve with acceleration/deceleration, probabilistic overshoot-and-correct), dwells 150-400ms on the target, then presses with a trusted CDP input event. If trusted input dispatch times out (the operated tab is occluded or in a background window), the click falls back to a DOM-level event — the result says so explicitly, since a DOM click is not isTrusted. Returns the post-click state: updated snapshot diff (added/removed/changed elements), page URL, and every network request the click fired. Errors: NOT_ATTACHED if the index vanished after navigation (take a new snapshot); TAMPERING if the page swapped element identities (hostile page — leave it).",
       inputSchema: {
         index: z
           .number()
@@ -93,9 +93,14 @@ export function toolDefinitions(): ToolDefinition[] {
       run: async (getSession, input) => {
         const sinceTs = Date.now();
         const session = await getSession();
-        await session.click(input["index"] as number, humanizeOf(input));
+        const result = await session.click(input["index"] as number, humanizeOf(input));
         await session.waitSettled();
-        return stateAfter(getSession, sinceTs);
+        const after = await stateAfterText(getSession, sinceTs);
+        const head =
+          result.via === "dom" && result.warning !== undefined
+            ? `== CLICK (DOM fallback) ==\nwarning: ${result.warning}\n\n`
+            : "";
+        return textResult(head + after);
       },
     },
     {
@@ -193,11 +198,17 @@ export function toolDefinitions(): ToolDefinition[] {
     {
       name: "browser_screenshot",
       description:
-        "Capture a PNG screenshot of the attached tab exactly as the user would see it — including the redhand visibility overlay (operating banner + agent cursor). Credential-field values are masked with opaque covers before capture, so passwords and API keys never enter your context as pixels. Use to visually verify layout, confirm an action's visual effect, or debug rendering.",
-      inputSchema: {},
-      run: async (getSession) => {
+        "Capture a PNG screenshot of the attached tab exactly as the user would see it — including the redhand visibility overlay (operating banner + agent cursor). Credential-field values are masked with opaque covers before capture, so passwords and API keys never enter your context as pixels. Optionally clip to an indexed element's live rect (element screenshots for verification) and/or draw a temporary highlight outline around an indexed element before capture (point out what you acted on). Use to visually verify layout, confirm an action's visual effect, or debug rendering.",
+      inputSchema: {
+        clipElementIndex: z.number().int().min(1).describe("Clip the capture to this element's live rect").optional(),
+        highlightIndex: z.number().int().min(1).describe("Draw a temporary redhand outline around this element before capture").optional(),
+      },
+      run: async (getSession, input) => {
         const session = await getSession();
-        const data = await session.screenshot();
+        const opts: { clipElementIndex?: number; highlightIndex?: number } = {};
+        if (typeof input["clipElementIndex"] === "number") opts.clipElementIndex = input["clipElementIndex"];
+        if (typeof input["highlightIndex"] === "number") opts.highlightIndex = input["highlightIndex"];
+        const data = await session.screenshot(opts);
         return [{ type: "image", data, mimeType: "image/png" }] as ToolResultContent;
       },
     },

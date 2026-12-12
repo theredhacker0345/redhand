@@ -19,13 +19,24 @@ class RoutingSocket implements SocketLike {
     const route = this.routes.get(frame.method);
     const reply: object =
       route !== undefined ? { id: frame.id, result: route(frame.params) } : { id: frame.id, result: {} };
-    this.handler?.(JSON.stringify(reply));
+    if (!this.hanging.has(frame.method)) {
+      this.handler?.(JSON.stringify(reply));
+    }
   }
 
   /** Push an inbound CDP event frame. */
   emit(method: string, params: object, sessionId?: string): void {
     this.handler?.(JSON.stringify({ method, params, sessionId }));
   }
+
+  /** Methods that never get a reply — exercises the timeout paths. */
+  hangMethods(methods: string[]): void {
+    for (const m of methods) {
+      this.hanging.add(m);
+    }
+  }
+
+  private readonly hanging = new Set<string>();
 
   close(): void {
     this.handler?.("");
@@ -468,5 +479,156 @@ describe("browser_await (fixture-driven)", () => {
     await session.attachToTab("tab-1");
     const result = await session.waitFor({ urlContains: "dashboard", selector: "tr", count: 3 }, 2_000);
     expect(result.met).toBe(true);
+  });
+});
+
+describe("occluded-tab click fallback (fixture-driven)", () => {
+  function makeFallbackSession(domClickOk: boolean): { session: BrowserSession; socket: RoutingSocket } {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const expression = (params as { expression: string }).expression;
+      if (expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: {
+              elements: [{ index: 1, tag: "button", text: "Go", rect: { x: 10, y: 20, width: 80, height: 28 } }],
+              piercing: PIERCING_EMPTY,
+            },
+          },
+        };
+      }
+      if (expression.includes("__redhand.domClick")) {
+        return {
+          result: {
+            type: "object",
+            value: domClickOk
+              ? { ok: true, defaultPrevented: false }
+              : { ok: false, error: "no element at index 1" },
+          },
+        };
+      }
+      if (expression.includes("liveRect")) {
+        return { result: { type: "object", value: { rect: { x: 10, y: 20, width: 80, height: 28 } } } };
+      }
+      if (expression.includes("tagOf")) return { result: { type: "string", value: "button" } };
+      if (expression.includes("scrollIntoView")) {
+        return { result: { type: "object", value: { done: true } } };
+      }
+      if (expression.includes("MutationObserver")) {
+        return { result: { type: "boolean", value: true } };
+      }
+      return { result: { type: "undefined" } };
+    });
+    // trusted input dispatch never gets a reply — the occluded-tab scenario
+    socket.hangMethods(["Input.dispatchMouseEvent"]);
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket), { inputTimeoutMs: 30 });
+    return { session, socket };
+  }
+
+  it("falls back to a DOM-level click with an explicit warning", async () => {
+    const { session, socket } = makeFallbackSession(true);
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    const result = await session.click(1, "fast");
+    expect(result.via).toBe("dom");
+    expect(result.warning).toContain("DOM level");
+    expect(result.warning).toContain("isTrusted=false");
+    const domClicks = socket.sent.filter(
+      (f) =>
+        f["method"] === "Runtime.evaluate" &&
+        ((f["params"] as { expression?: string }).expression ?? "").includes("__redhand.domClick(1)"),
+    );
+    expect(domClicks).toHaveLength(1);
+  });
+
+  it("keeps a typed failure when the DOM fallback also fails", async () => {
+    const { session } = makeFallbackSession(false);
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.click(1, "fast")).rejects.toMatchObject({
+      code: "PROTOCOL_ERROR",
+      message: expect.stringContaining("fallback click failed"),
+    });
+  });
+});
+
+describe("screenshot clip + highlight plumbing (fixture-driven)", () => {
+  function makeShotSession(): { session: BrowserSession; socket: RoutingSocket } {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Page.captureScreenshot", () => ({ data: "c2hvdA==" }));
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const expression = (params as { expression: string }).expression;
+      if (expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: {
+              elements: [{ index: 1, tag: "button", rect: { x: 10, y: 20, width: 80, height: 28 } }],
+              piercing: PIERCING_EMPTY,
+            },
+          },
+        };
+      }
+      if (expression.includes("liveRect")) {
+        const m = expression.match(/liveRect\((\d+)\)/);
+        const idx = m ? Number(m[1]) : 0;
+        return {
+          result: {
+            type: "object",
+            value: { rect: idx === 9 ? null : { x: 10, y: 20, width: 80, height: 28 } },
+          },
+        };
+      }
+      if (expression.includes("MutationObserver")) {
+        return { result: { type: "boolean", value: true } };
+      }
+      return { result: { type: "undefined" } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    return { session, socket };
+  }
+
+  it("clips to the element rect and draws + removes the highlight", async () => {
+    const { session, socket } = makeShotSession();
+    await session.attachToTab("tab-1");
+    await session.screenshot({ clipElementIndex: 1, highlightIndex: 1 });
+    const caps = socket.sent.filter((f) => f["method"] === "Page.captureScreenshot");
+    expect(caps).toHaveLength(1);
+    expect(caps[0]?.["params"]).toMatchObject({
+      format: "png",
+      clip: { x: 10, y: 20, width: 80, height: 28, scale: 1 },
+    });
+    const expressions = socket.sent
+      .filter((f) => f["method"] === "Runtime.evaluate")
+      .map((f) => (f["params"] as { expression?: string }).expression ?? "");
+    expect(expressions.some((e) => e.includes("__redhand.highlight(1)"))).toBe(true);
+    expect(expressions.some((e) => e.includes("__redhand.unhighlight()"))).toBe(true);
+    expect(expressions.some((e) => e.includes("__redhand.maskSecrets()"))).toBe(true);
+    expect(expressions.some((e) => e.includes("__redhand.unmask()"))).toBe(true);
+  });
+
+  it("plain capture sends no clip", async () => {
+    const { session, socket } = makeShotSession();
+    await session.attachToTab("tab-1");
+    await session.screenshot();
+    const caps = socket.sent.filter((f) => f["method"] === "Page.captureScreenshot");
+    expect((caps[0]?.["params"] as Record<string, unknown>)["clip"]).toBeUndefined();
+  });
+
+  it("clipping a vanished index raises typed NOT_ATTACHED", async () => {
+    const { session } = makeShotSession();
+    await session.attachToTab("tab-1");
+    await expect(session.screenshot({ clipElementIndex: 9 })).rejects.toMatchObject({ code: "NOT_ATTACHED" });
   });
 });
