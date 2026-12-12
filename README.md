@@ -4,12 +4,12 @@
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
 
 ![ci](https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg)
-![release](https://img.shields.io/badge/release-v0.2.2-FF3B4E)
+![release](https://img.shields.io/badge/release-v0.3.0-FF3B4E)
 ![npm](https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm)
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v0.2.2 released — bridge shipped. Attach to your browser while it's already running.**
+**Status: v0.3.0 — element discovery pierces shadow DOM and same-origin iframes; structured extraction, bulk form fill, condition waits, console + download capture.**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -69,26 +69,33 @@ Three ways to connect:
 ## Feature set
 
 - **`browser_snapshot`** — indexed interactive elements: clickability heuristics, overlap pruning (nested dupes dropped), viewport filter, tag/role/text/aria/rect per element. JSON for code + compact text for LLM prompts.
+- **Shadow DOM + same-origin iframe piercing (v0.3.0)** — discovery composes open AND closed shadow roots (recorded via an `attachShadow` patch installed at document start) and descends into same-origin iframes with composed viewport rects, so elements competing tools never see are indexed, clickable and extractable. Cross-origin frames are skipped safely and reported in the snapshot's piercing footer — never a crash.
 - **Actions, all with state-after** — every call returns the fresh snapshot diff + url/title. One round-trip per decide→act→see:
   `click(i)` · `type(i, text)` (bulk fill) · `press(k)` — including **modifier combos** (`ctrl+a`, `ctrl+shift+t`, `f5`) · `scroll` · `select(i, v)` · `hover(i)` · `evaluate(js)` · `screenshot()` · `wait_settled()`
+- **`browser_extract` (v0.3.0)** — structured data from a CSS selector or index anchor: tables → header-keyed JSON rows, lists/cards → field maps with their form controls. Credential values stay redacted.
+- **`browser_fill` (v0.3.0)** — fill many form fields in one call, matched by label, aria-label, name, id, placeholder or index (pierced trees included). Text goes through the humanize dial; radio groups resolve by value; ambiguity is reported per field instead of guessed.
+- **`browser_await` (v0.3.0)** — semantic condition waits: text appears/gone, selector count, URL fragment — over the pierced view, with a typed timeout error.
+- **`browser_console` (v0.3.0)** — console + uncaught page errors in a ring buffer, secret-shaped values scrubbed, since-filtering.
+- **`browser_downloads` (v0.3.0)** — download lifecycle capture (filename, scrubbed URL, started → completed/canceled) from browser-level CDP events.
+- **`browser_screenshot`** — full-viewport PNG with credential fields masked; optional clip to an indexed element's rect and a temporary highlight outline (v0.3.0).
 - **`humanize` dial** — session-level, per-action override:
   - `ghost` — full curves, dwell, cadence typing with typo-and-correct
   - `natural` (default) — curves + dwell, fast typing
   - `fast` — teleport + bulk insertText (for your own admin panels)
-- **Works on background tabs** — the operated tab never needs focus. You keep working; the agent keeps driving. Measured: click landed + verified while the operated tab was `visibilityState: hidden`.
+- **Works on background tabs** — the operated tab never needs focus. You keep working; the agent keeps driving. Measured: click landed + verified while the operated tab was `visibilityState: hidden`. If trusted input dispatch stalls (occluded windows), clicks fall back to DOM-level events with an explicit `isTrusted=false` warning (v0.3.0).
 - **Visibility system** — you always know what's happening:
   - banner on the operated tab: *"redhand is operating: \<tab name\>"*
   - when you're watching the operated tab: *"redhand agent is seeing your current tab"* + an "agent viewed this page" card on first view
   - toast on the tab you're looking at: *"clicking 'Sign in' — in: \<other tab\>"* while the agent works elsewhere
   - branded red cursor tracing the agent's path + click ripples
-- **Secret redaction** — credential-field values (passwords, API keys, tokens, PEM blocks, opaque blobs) never reach the agent's context: snapshots redact values but keep labels (the agent can still type into them — it just can't read them). Screenshots mask credential fields. Network capture scrubs credential query params. Evaluate results are scanned for secret-shaped values.
+- **Secret redaction** — credential-field values (passwords, API keys, tokens, PEM blocks, opaque blobs) never reach the agent's context: snapshots redact values but keep labels (the agent can still type into them — it just can't read them). Screenshots mask credential fields. Network capture scrubs credential query params. Evaluate results are scanned for secret-shaped values; extracted rows, console text and download URLs get the same treatment.
 - **Tamper protection** — pages that lock/poison the executor API, reassign element indices mid-operation, or flood the candidate set are detected and surfaced as typed `TAMPERING` errors instead of silently clicked.
 - **`browser_network`** — request capture while you drive (recon gold: watch the XHRs behind the page you're operating; credential query params scrubbed)
 - **Multi-tab** — list/attach/switch tabs; per-tab attach indicator
 - **MCP server** — stdio (Claude Desktop/Cursor/ZCode) + streamable HTTP for remote agents
 - **Evaluate & screenshot** — full JS access and pixel capture for verification loops
 
-**Measured, not marketed:** snapshot **69 ms** · evaluate roundtrip **6 ms** · humanized click **1.1 s** · fast click **460 ms** on a real browser. Full methodology + comparison: [`docs/benchmarks.md`](docs/benchmarks.md).
+**Measured, not marketed:** snapshot **p50 ≈ 32 ms** on a 570-element fixture through the real CDP path (v0.3.0, pierced index) · **69 ms** on a real production page (v0.1.1 methodology) · evaluate roundtrip **6 ms** · humanized click **1.1 s** · fast click **460 ms** on a real browser. Full methodology + honest caveats: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ---
 
@@ -127,9 +134,11 @@ The security-research angle gets special treatment in the docs because it's wher
 | No extension required | ✅ (bridge optional) | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Attach to running browser | ✅ (bridge — shipped in v0.2.0) | ✅ (extension) | ✅ | 🟡 | ❌ | ❌ |
 | Element-index precision API | ✅ core | 🟡 a11y refs | 🟡 basic | 🟡 | ✅ | ❌ |
+| **Shadow DOM + same-origin iframe piercing** | ✅ (open + closed roots — v0.3.0) | 🟡 aria tree covers most | ❌ | ❌ | 🟡 | ❌ |
+| Structured extraction (tables → JSON rows) | ✅ v0.3.0 | 🟡 evaluate JS yourself | ❌ | ❌ | 🟡 | ❌ |
 | State-after every action | ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ |
 | Humanized mouse + typing | ✅ first-class dial | ❌ | ❌ | ❌ | ❌ | 🟡 mouse only |
-| Network capture | ✅ | ✅ | ❌ | ✅ | 🟡 | ❌ |
+| Network + console + download capture | ✅ scrubbed | 🟡 network | ❌ | 🟡 network | 🟡 | ❌ |
 | Single self-contained package (tool + MCP) | ✅ | ✅ | ✅ | ✅ | ❌ own API | ❌ |
 | Security-research workflow as a first-class use case | ✅ | ❌ | ❌ | 🟡 scraping | ❌ | ❌ |
 
@@ -158,6 +167,16 @@ redhand setup
 4. Done — the extension relays `chrome.debugger` to redhand over localhost. Your browser stays running; no debug-port relaunch, ever.
 
 The hub binds `127.0.0.1` only and rejects any connection without the token.
+
+### Environment variables
+
+| Variable | Default | What it does |
+|---|---|---|
+| `REDHAND_MODE` | `bridge` | `cdp` skips the bridge hub entirely and attaches straight to a debug port — for browsers already launched with `--remote-debugging-port`. |
+| `REDHAND_CDP_PORT` | `9222` | Debug port to discover in `cdp` mode. |
+| `REDHAND_CDP_HOST` | `127.0.0.1` | Host the CDP HTTP server is bound to. **Some Windows Chromium builds bind the debug port to the LAN interface instead of loopback** (observed live on Brave 159 / Windows 11) — set this to that interface's address and discovery works. |
+| `REDHAND_BRIDGE_PORT` | `9223` | Loopback port for the bridge hub (bridge mode). |
+| `REDHAND_BRIDGE_TOKEN` | generated | Pin the bridge pairing token instead of the per-run random one. |
 
 Agent-side, the tools are self-explanatory:
 
@@ -194,7 +213,7 @@ redhand/
 │   ├── core/          # CDP client (raw WebSocket, own implementation) + index layer
 │   ├── executor/      # in-page engine (TS → built to zero-dep JS, injected per page)
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
-│   ├── mcp/           # MCP server (stdio + streamable HTTP)
+│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 18 tools
 │   └── cli/           # setup wizard, attach, serve
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load
@@ -214,6 +233,23 @@ redhand/
 - Pairing token: the server prints a random token at startup; the bridge can't connect without you pasting it into the popup. Random local processes can't attach.
 - Session visibility: badge + banner while a tab is attached; `stop()` kills control instantly.
 - While attached, the controlling agent can read the attached tab's DOM — same trust level as handing the agent the page yourself. Attach deliberately.
+
+---
+
+## What's new in v0.3.0
+
+- **Element discovery pierces shadow DOM and same-origin iframes.** The headline: `browser_snapshot` now indexes interactive elements that live inside open **and closed** shadow roots (an `attachShadow` patch installed at document start records every root the page creates) and inside same-origin iframes — with composed viewport rects, so clicks, types and extracts target frame content through the same index addressing. Snapshot lines mark `(shadow)` / `(frame)` origin, and a piercing footer reports what was pierced and what was skipped (cross-origin frames are skipped safely and counted — never a crash). Proven by 24 new executor unit suites and real-CDP e2e tests against fixture pages.
+- **`browser_extract`** — structured data: a CSS selector (or index anchor) returns JSON — tables as header-keyed rows, lists/cards as field maps with their form controls. Credential values stay redacted; tokened hrefs are scrubbed.
+- **`browser_fill`** — fill many fields in one call, matched by label, aria-label, name, id, placeholder or explicit index across the pierced tree. Radio groups resolve by value, checkboxes from `true`/`false`, selects fire change events, text goes through the humanize dial. Per-field status — ambiguity is reported, never guessed. Verified end-to-end: a full fixture form (text/email/tel/select/checkbox/radio/textarea) filled and checked through the page's own FormData dump.
+- **`browser_await`** — condition waits (`{text}` present/gone, `{selector, count}`, `{urlContains}`) polled over the pierced view with a typed TIMEOUT error carrying the last observed state.
+- **`browser_console`** — console + uncaught page errors in a ring buffer, scrubbed like network capture, since-filterable.
+- **`browser_downloads`** — download lifecycle capture (filename, scrubbed URL, started→completed/canceled) from browser-level CDP events. Modern Chromium removed `Browser.enable`; events ride on `Browser.setDownloadBehavior(eventsEnabled)`. Over the bridge (target-scoped relay) the tool says the channel is unavailable instead of pretending.
+- **`browser_screenshot` upgrades** — optional clip to an indexed element's live rect and a temporary highlight outline around an element before capture. Credential masking still wraps every capture.
+- **Trusted Types fix.** On pages served with `require-trusted-types-for 'script'`, the visibility overlay crashed every snapshot (`TypeError: ... This document requires 'TrustedHTML' assignment`). Every overlay node is now built with DOM APIs (`createElement`/`textContent`/`appendChild`/`createElementNS`) — no injection sink anywhere in the executor or the cross-tab toast. Regression-tested against a real CSP-served fixture page in the e2e harness.
+- **Occluded-tab input fallback.** `Input.dispatchMouseEvent` can stall indefinitely when the operated tab is occluded or in a background window. Input events now carry an 8s per-event timeout; on timeout, clicks fall back to a DOM-level event and the result leads with an explicit `isTrusted=false` warning instead of hanging for 30s.
+- **Snapshot performance.** Single-pass rect computation, the integrity flag and the visibility announcement folded into the snapshot call. Measured p50 **≈ 32 ms** on a 570-element fixture through the full production CDP path (v0.1.1 measured 69 ms on a real production page — same methodology in [`docs/benchmarks.md`](docs/benchmarks.md)). The 25 ms end-to-end goal was **not** met on every run (p50 ranged 26–53 ms under machine load); the honest breakdown is in the benchmarks doc.
+- **`REDHAND_CDP_HOST`** — some Windows Chromium builds bind the debug port to a LAN interface instead of `127.0.0.1` (observed live: Brave 159 on Windows 11 — `netstat` showed the listener on the LAN address only). Discovery now honors a configurable host; the e2e harness handles both bindings.
+- **CLI version sync.** `redhand version` printed 0.1.0 through the 0.2.x releases — now sourced from one constant with a drift test against the npm package and the bridge manifest.
 
 ---
 

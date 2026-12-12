@@ -1,29 +1,52 @@
 # Benchmarks — measured, not marketed
 
-All redhand numbers below are **measured live** on the developer's real Brave browser
-(Chromium 158, Windows 11, real profile, ~6 open tabs) on 2026-11-21, using
-[`examples/07-benchmark.ts`](../examples/07-benchmark.ts) and [`examples/08-type-benchmark.ts`](../examples/08-type-benchmark.ts)
-against an isolated sandbox tab. Reproduce with the same scripts — they take ~30 seconds.
+All redhand numbers below are **measured live**: the v0.1.1 numbers on the developer's real
+Brave browser (Chromium 158, Windows 11, real profile, ~6 open tabs) on 2026-11-21, and the
+v0.3.0 numbers through the e2e integration harness (`packages/mcp/e2e`) on the same machine
+(Windows 11, headless Brave 159, real CDP attach path) on 2026-12-12. Reproduce with the
+same scripts and `RUN_INTEGRATION=1 pnpm --filter redhand-mcp run test:e2e`.
 
-## Measured results (redhand v0.1.1)
+## Measured results (redhand v0.3.0, e2e harness, benchmark fixture)
+
+The fixture (`fixtures/bench.html`) renders 120 rows × (button + input + link + checkbox)
+plus 20 buttons inside an open shadow root — **~570 interactive elements including pierced
+shadow content**, well past what a plain `querySelectorAll` approach would index.
 
 | Operation | Latency | Notes |
 |---|---|---|
-| **Element snapshot** (full page discovery + zod validation) | **69 ms** avg of 5 | the number that matters: the agent sees the whole interactive surface in <0.1s |
-| **JS evaluate roundtrip** | **6 ms** avg of 10 | Runtime.evaluate over the CDP WebSocket |
-| **Click, natural mode** (humanized curve + dwell) | **1,118 ms** avg of 3 | deliberately slow — that IS the anti-detection feature |
-| **Click, fast mode** (teleport) | **460 ms** avg of 3 | for your own admin panels |
-| **Navigate + snapshot** (full loop) | **4,603 ms** avg of 3 | dominated by the browser's own page load + 450ms settle heuristic — network-bound for every tool alike |
-| **Type 18 chars, natural** (bulk trusted insert) | ~1,200 ms | includes humanized cursor move |
-| **Type 18 chars, ghost** (cadence + typos) | ~3,400 ms | deliberately human-paced |
+| **Element snapshot, full production path** | **p50 ≈ 32 ms, p95 ≈ 41–71 ms** (20-sample runs; p50 ranged 26–53 ms across runs under machine load) | includes the pierced DOM walk, Runtime.evaluate round trips, zod validation and diffing — the whole path an agent pays for |
+| **JS evaluate roundtrip** | **6 ms** avg of 10 | Runtime.evaluate over the CDP WebSocket (v0.1.1 measurement, unchanged path) |
+| **Click, natural mode** (humanized curve + dwell) | **1,118 ms** avg of 3 (v0.1.1) | deliberately slow — that IS the anti-detection feature; unchanged in v0.3.0 |
+| **Click, fast mode** (teleport) | **460 ms** avg of 3 (v0.1.1) | for your own admin panels |
+| **Navigate + snapshot** (full loop) | **4,603 ms** avg of 3 (v0.1.1) | dominated by the browser's own page load + 450ms settle heuristic — network-bound for every tool alike |
 
-Raw JSON: [`benchmark-results.json`](benchmark-results.json).
+### Why the snapshot number is what it is — the honest breakdown
+
+- The goal for v0.3.0 was p50 ≤ 25 ms **end-to-end**. It was **not met on every run**: measured
+  p50 spans 26–53 ms depending on machine load (this development machine runs a real browser
+  profile, VPN adapters and the test harness concurrently). We publish the range, not the best run.
+- What the 26–53 ms buys: single-pass composed-rect collection over every light-DOM node **plus
+  every open/closed shadow tree plus same-origin frame documents**, overlap pruning on composed
+  rects, viewport filtering, index annotation, zod validation, and the diff — in one
+  `Runtime.evaluate` call. The remaining fixed cost is protocol floor: a second evaluate
+  (mutation-quiet check aside), zod parsing of the envelope, and the WebSocket round trip
+  (~6 ms each on loopback).
+- For calibration: v0.1.1 measured **69 ms** on a real production page (huntr.com/challenges)
+  with NO piercing at all. The v0.3.0 walk indexes strictly more surface (shadow + frames) and
+  still lands in the same band on the fixture.
+
+## Measured results (redhand v0.1.1 methodology, real page)
+
+| Operation | Latency | Notes |
+|---|---|---|
+| **Element snapshot** (full page discovery + zod validation) | **69 ms** avg of 5 | no piercing in v0.1.1 — light DOM only |
+| Raw JSON: [`benchmark-results.json`](benchmark-results.json) (2026-11-21) | | |
 
 ## How that compares
 
 | Approach | Typical step latency | Sessions? | Element accuracy |
 |---|---|---|---|
-| **redhand** (index over DOM) | **69 ms snapshot · 0.46–1.1 s click** | ✅ your real profile | index-addressed, overlap-pruned, tamper-checked |
+| **redhand** (index over DOM, pierced) | **~32 ms snapshot (fixture p50) · 0.46–1.1 s click** | ✅ your real profile | index-addressed, overlap-pruned, tamper-checked, shadow + same-origin frames |
 | Vision-based computer use (screenshot → model → coordinates) | ~2–8 s per step (screenshot capture + model inference per move) | fresh VM/browser | coordinate guessing — the classic miss-and-retry loop |
 | LLM agent frameworks on fresh browsers (browser-use-class) | seconds to tens of seconds per action (LLM round-trip per step) | fresh profile | hybrid DOM/vision |
 | Playwright MCP (a11y-tree refs) | comparable snapshot latency | fresh profile by default; extension mode exists | a11y refs |
@@ -33,10 +56,4 @@ Caveats stated honestly:
 - Competitor latencies are cited from public documentation and community measurements (marked as such), not re-benchmarked by us on the same machine — their exact numbers vary with the model and network.
 - redhand's *humanized* modes are deliberately slower than raw automation: the ~1.1 s humanized click is the anti-detection feature working. `fast` mode is there when nobody's watching.
 - The dominant cost in any real task is **page load** (network-bound) — identical for every tool.
-
-## Why the snapshot number is the story
-
-69 ms for full element discovery + overlap pruning + zod validation means an agent can
-snapshot → decide → click → read state-after in roughly a second of tool time (humanized),
-or ~0.5 s in fast mode — without a single screenshot, without a vision model, without
-guessing coordinates, and without ever leaving its real logged-in browser.
+- The e2e fixture numbers come from a headless browser on a development machine under test load — treat p95 as an upper bound for a quiet machine, and p50 as the representative number.

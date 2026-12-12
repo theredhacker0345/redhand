@@ -159,3 +159,82 @@ export default defineConfig({
 ## bridge/ — manual only
 
 MV3 service workers require a real browser; CI cannot run them headless. Manual checklist lives in `docs/security.md`.
+
+## v0.3.0 additions
+
+### packages/executor — piercing + tool substrates (same 90% floor)
+
+| Test | Type | What it proves | Skip in CI? |
+|---|---|---|---|
+| no `.innerHTML`/`insertAdjacentHTML`/`document.write` in source | unit (source scan) | Trusted Types safety by construction | no |
+| cursor SVG via createElementNS; card/toast via textContent | unit (happy-dom) | overlays build without injection sinks | no |
+| open shadow root indexed with `(shadow)` marker | unit (happy-dom) | open-root piercing | no |
+| CLOSED shadow root indexed via the attachShadow patch | unit (happy-dom) | closed-root piercing (el.shadowRoot can never reveal these) | no |
+| nested shadow roots + piercing counters | unit (happy-dom) | depth-first composition | no |
+| slot projection indexed exactly once | unit (happy-dom) | slotted light-DOM handling | no |
+| clear() removes annotations inside shadow trees | unit (happy-dom) | annotation hygiene across trees | no |
+| detached element → liveRect null (stale index) | unit (happy-dom) | no 0x0 corner clicks after DOM removal | no |
+| same-origin iframe content indexed with composed rects | unit (happy-dom, fake contentDocument) | offset composition math | no |
+| cross-origin iframe skipped + counted | unit (happy-dom, throwing contentDocument) | typed safe skip | no |
+| composed liveRect inside frames | unit (happy-dom) | frame clicks target the right point | no |
+| domClick dispatches bubbling MouseEvent | unit (happy-dom) | occluded-tab fallback substrate | no |
+| highlight/unhighlight overlay lifecycle | unit (happy-dom) | screenshot highlight | no |
+| findFields: label/aria/name/id/placeholder/index matching | unit (happy-dom) | fill matching rules | no |
+| findFields: ambiguity reported, radio groups resolved by value | unit (happy-dom) | no guessing on collisions | no |
+| findFields: invisible fields unmatched (cannot take trusted input) | unit (happy-dom) | honest per-field errors | no |
+| extract: header tables → keyed rows; headerless → cell arrays | unit (happy-dom) | table collector | no |
+| extract: cards → field maps with redacted controls + scrubbed hrefs | unit (happy-dom) | redaction in new outputs | no |
+| extract: anchorIndex without selector; zero-match selector | unit (happy-dom) | contract edges | no |
+| checkAwait: text present/gone, selector count, pierced content | unit (happy-dom) | await substrate | no |
+
+### packages/core — new boundaries (same 85% floor)
+
+| Test | Type | What it proves | Skip in CI? |
+|---|---|---|---|
+| discover(port, host) honors a custom host | unit (fetch stub) | REDHAND_CDP_HOST plumbing | no |
+| snapshot envelope {elements, piercing, tampered} validated | unit (fixture socket) | new executor contract | no |
+
+### packages/mcp — new tools (same 85% floor)
+
+| Test | Type | What it proves | Skip in CI? |
+|---|---|---|---|
+| fill orchestration: text/select/radio paths through the dial | unit (fixture socket) | per-field actions + status | no |
+| fill per-field errors surface without aborting the batch | unit (fixture socket) | ambiguous match handling | no |
+| await: condition met + elapsed; typed TIMEOUT with last state | unit (fixture socket) | semantic waits | no |
+| await: urlContains + count conditions | unit (fixture socket) | condition composition | no |
+| console buffer: console calls scrubbed, pageerror entries, since filter | unit (fixture socket events) | observability ring + redaction | no |
+| download buffer: willBegin + progress transitions, URL redaction | unit (fixture socket events) | lifecycle capture | no |
+| download channel unavailable when the browser-level call is rejected | unit (fixture socket) | honest bridge-mode reporting | no |
+| click fallback: input timeout → DOM-level click with warning | unit (hanging fixture socket) | occluded-tab recovery | no |
+| click fallback failure stays a typed error | unit (hanging fixture socket) | no silent failures | no |
+| screenshot: clip params + highlight/unhighlight/mask call order | unit (fixture socket) | capture plumbing | no |
+| screenshot: plain capture has no clip; vanished index → NOT_ATTACHED | unit (fixture socket) | contract edges | no |
+| toast script built with DOM APIs (no innerHTML) | unit (source scan) | Trusted Types on the user's other tabs | no |
+| CLI version drift vs mcp package + bridge manifest | unit (file read) | the 0.1.0-banner class of bug is dead | no |
+
+### e2e — real-CDP integration harness (`packages/mcp/e2e`, RUN_INTEGRATION=1)
+
+Headless Chromium launched with `--remote-debugging-port`, attached via the production
+`BrowserSession.connect({ port, host })` path — no automation framework in between. The
+harness parses the `DevTools listening on` line and falls back across candidate hosts
+(field reality: a Windows Brave build bound the debug port to the LAN interface only),
+and probes which loopback address form the browser accepts (the same build rejects
+IPv4-literal URLs with `ERR_ADDRESS_INVALID`; `[::1]`/localhost work).
+
+| Test | What it proves | Skip in CI? |
+|---|---|---|
+| attach + snapshot a plain page | the production attach path works | yes (integration job on ubuntu) |
+| snapshot on a `require-trusted-types-for 'script'` page | the Trusted Types fix against a real CSP | yes |
+| open + closed + nested shadow piercing with container markers | the headline feature on a real engine | yes |
+| same-origin iframe descent + cross-origin typed skip | composed rects + safe skip, live | yes |
+| stale index → typed NOT_ATTACHED after navigation | index lifecycle | yes |
+| snapshot latency on the benchmark fixture | honest perf ceiling (p50 < 250ms gate; real numbers in docs/benchmarks.md) | yes |
+| browser_extract on fixture tables/cards | structured extraction incl. redaction | yes |
+| browser_fill on a full form, verified via the page's own FormData dump | every field type end-to-end | yes |
+| browser_await on a real async page (met + typed timeout) | semantic waits live | yes |
+| browser_console captures live console noise + uncaught error, scrubbed | observability live | yes |
+| browser_downloads drives a real download to disk | lifecycle capture live | yes |
+| browser_screenshot clipped + highlighted capture | screenshot upgrades live | yes |
+
+CI runs the harness in a dedicated `integration` job (ubuntu, Chrome-for-Testing via
+`@puppeteer/browsers`, no repo dependency added). Unit gates stay hermetic.

@@ -9,9 +9,10 @@
                 │ MCP — stdio (v1) / streamable HTTP (phase 2)
 ┌───────────────▼────────────────────────────────────────────────┐
 │ @redhand/mcp — tool definitions + BrowserSession               │
-│   13 tools: snapshot · click · type · press · scroll · select  │
+│   18 tools: snapshot · click · type · press · scroll · select  │
 │   hover · evaluate · screenshot · wait_settled · network       │
-│   tabs · switch_tab                                            │
+│   tabs · switch_tab · extract · fill · await · console         │
+│   downloads                                                    │
 │   Every action returns state-after (snapshot diff + network)   │
 ├────────────────────────────────────────────────────────────────┤
 │ @redhand/humanize — input dynamics                             │
@@ -25,20 +26,37 @@
 ├────────────────────────────────────────────────────────────────┤
 │ Chrome DevTools Protocol (WebSocket)                           │
 │   Input.dispatch* (trusted events) · Runtime.evaluate          │
-│   Page.* · Network.* · Target.attachToTarget(flatten)          │
+│   Page.* · Network.* · Runtime.consoleAPICalled                │
+│   Runtime.exceptionThrown · Browser.download*                  │
+│   Target.attachToTarget(flatten)                               │
 └───────────────┬────────────────────────────────────────────────┘
 ┌───────────────▼────────────────────────────────────────────────┐
 │ @redhand/executor — injected per document                      │
 │   data-redhand-id annotation · clickability heuristics         │
 │   overlap pruning (≥0.8) · viewport filter · rect collection   │
+│   SHADOW DOM + SAME-ORIGIN IFRAME PIERCING (see below)         │
+│   field matching · extraction collector · await checks         │
+│   DOM-level click fallback · highlight · Trusted-Types-safe    │
 │   focus/scroll/select helpers · zero dependencies              │
 └────────────────────────────────────────────────────────────────┘
 ```
 
+## Element discovery piercing (v0.3.0)
+
+The executor walks the light DOM depth-first over `element.children` and, at every node:
+
+1. **Shadow roots** — `attachShadow` is patched at install time (the executor ships via `Page.addScriptToEvaluateOnNewDocument`, so the patch is live before any page script). Every root the page creates is recorded, **including closed roots**, which `el.shadowRoot` can never reveal; open roots also pierce directly. Nested shadow trees recurse with a `(shadow)` marker on every indexed element.
+2. **Same-origin iframes** — `contentDocument` is accessed (same-origin only); the frame's subtree is walked with a composed coordinate offset (iframe viewport position + frame-relative rect), so `liveRect(i)` returns top-level viewport coordinates that trusted `Input.dispatch*` events hit directly — clicks, types and extracts work on frame content through ordinary index addressing. Elements get a `(frame)` marker.
+3. **Cross-origin iframes** — `contentDocument` is `null` or throws. The frame is skipped safely and counted; the snapshot's piercing footer reports `crossOriginFramesSkipped` as a typed note. Never a crash, never a silent miss.
+
+The snapshot result is `{ elements, piercing, tampered }`: elements with container markers, the piercing counters (shadow roots pierced / closed roots / same-origin frames descended / cross-origin frames skipped), and the executor's own integrity flag (no extra round trip).
+
+**Known limits, stated honestly:** closed shadow roots created inside a same-origin iframe before the executor's first walk of that frame are not recorded (the patch installs per top-level document; frames get patched lazily when first walked). Slot-projected light-DOM elements are indexed once at their projected position. 
+
 ## Attach modes
 
-1. **Bridge (default)** — `bridge/` MV3 extension holds the `debugger` permission and relays `chrome.debugger` ⇄ WebSocket loopback. Attaches to an **already-running** browser with zero relaunch. Pairing token in the popup; server-side ping/pong keeps the MV3 service worker alive.
-2. **Debug-port attach** — browser launched with `--remote-debugging-port` → `CdpClient.discover(port)` → `connect(webSocketDebuggerUrl)`.
+1. **Bridge (default)** — `bridge/` MV3 extension holds the `debugger` permission and relays `chrome.debugger` ⇄ WebSocket loopback. Attaches to an **already-running** browser with zero relaunch. Pairing token in the popup; server-side ping/pong keeps the MV3 service worker alive. Target-scoped only: browser-level channels (download events) are reported unavailable rather than faked.
+2. **Debug-port attach** — browser launched with `--remote-debugging-port` → `CdpClient.discover(port, host)` → `connect(webSocketDebuggerUrl)`. `REDHAND_MODE=cdp` skips the hub; `REDHAND_CDP_HOST` covers builds that bind the debug port to a non-loopback interface (observed: Brave 159 on Windows 11 binding the LAN address only).
 3. **Launcher** — `redhand setup` writes a desktop shortcut that starts the real profile CDP-ready.
 
 All three feed the same `BrowserSession`; the MCP surface is identical.
