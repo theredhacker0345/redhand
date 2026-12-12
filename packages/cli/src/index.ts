@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { RedhandError } from "@redhand/core";
 import { BrowserSession, main as serveMcp } from "redhand-mcp";
 import { parseArgs } from "./args.js";
+import { CLI_VERSION } from "./version.js";
 
 /**
  * redhand CLI — setup wizard, attach inspector, and MCP server launcher.
@@ -91,7 +92,7 @@ export async function run(argv: string[]): Promise<void> {
       return;
     }
     case "version": {
-      process.stdout.write("redhand 0.1.0\n");
+      process.stdout.write(`redhand ${CLI_VERSION}\n`);
       return;
     }
     case "help": {

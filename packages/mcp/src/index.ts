@@ -68,7 +68,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return state.session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "0.2.1" });
+  const server = new McpServer({ name: "redhand", version: "0.3.0" });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
