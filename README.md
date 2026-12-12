@@ -6,12 +6,12 @@
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
 
 ![ci](https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg)
-![release](https://img.shields.io/badge/release-v0.3.2-FF3B4E)
+![release](https://img.shields.io/badge/release-v0.3.3-FF3B4E)
 ![npm](https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm)
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v0.3.2 — element discovery pierces shadow DOM and same-origin iframes; structured extraction, bulk form fill, condition waits, console + download capture.**
+**Status: v0.3.3 — the bridge maintains itself (alarm-driven reconnect, stale-debugger cleanup, tab tools that never grab your tab), and the hub binds where your network actually allows (VPN kill-switch safe).**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -93,7 +93,8 @@ Three ways to connect:
 - **Secret redaction** — credential-field values (passwords, API keys, tokens, PEM blocks, opaque blobs) never reach the agent's context: snapshots redact values but keep labels (the agent can still type into them — it just can't read them). Screenshots mask credential fields. Network capture scrubs credential query params. Evaluate results are scanned for secret-shaped values; extracted rows, console text and download URLs get the same treatment.
 - **Tamper protection** — pages that lock/poison the executor API, reassign element indices mid-operation, or flood the candidate set are detected and surfaced as typed `TAMPERING` errors instead of silently clicked.
 - **`browser_network`** — request capture while you drive (recon gold: watch the XHRs behind the page you're operating; credential query params scrubbed)
-- **Multi-tab** — list/attach/switch tabs; per-tab attach indicator
+- **Multi-tab** — list/attach/switch tabs; per-tab attach indicator; tab tools never force-attach, so listing/switching can't steal the tab you're using (v0.3.3)
+- **Bridge resilience (v0.3.3)** — alarm-driven reconnect keeps the extension paired through worker suspension; stale `chrome.debugger` attachments from dead agent sessions are detached before every attach instead of failing with "another debugger"
 - **MCP server** — stdio (Claude Desktop/Cursor/ZCode) + streamable HTTP for remote agents
 - **Evaluate & screenshot** — full JS access and pixel capture for verification loops
 
@@ -165,8 +166,8 @@ redhand setup
 
 1. Run `npx redhand-mcp` — it prints the hub URL and a **pairing token**.
 2. Load the bridge once: `chrome://extensions` → Developer mode → **Load unpacked** → `bridge/` from this repo (packaged with the npm release).
-3. Click the redhand-bridge icon, paste the pairing token, **Save & connect**.
-4. Done — the extension relays `chrome.debugger` to redhand over localhost. Your browser stays running; no debug-port relaunch, ever.
+3. Click the redhand-bridge icon, paste the pairing token (and, if your network blocks loopback WebSockets — VPN kill-switches do — set the **Hub host** to the machine's LAN IP), **Save & connect**.
+4. Done — the extension relays `chrome.debugger` to redhand over the hub. Your browser stays running; no debug-port relaunch, ever. After the first save the bridge maintains itself: a one-minute alarm wakes the extension worker and re-attaches it, so an idle gap never costs you a re-pairing.
 
 The hub binds `127.0.0.1` only and rejects any connection without the token.
 
@@ -177,7 +178,8 @@ The hub binds `127.0.0.1` only and rejects any connection without the token.
 | `REDHAND_MODE` | `bridge` | `cdp` skips the bridge hub entirely and attaches straight to a debug port — for browsers already launched with `--remote-debugging-port`. |
 | `REDHAND_CDP_PORT` | `9222` | Debug port to discover in `cdp` mode. |
 | `REDHAND_CDP_HOST` | `127.0.0.1` | Host the CDP HTTP server is bound to. **Some Windows Chromium builds bind the debug port to the LAN interface instead of loopback** (observed live on Brave 159 / Windows 11) — set this to that interface's address and discovery works. |
-| `REDHAND_BRIDGE_PORT` | `9223` | Loopback port for the bridge hub (bridge mode). |
+| `REDHAND_BRIDGE_PORT` | `9223` | Port for the bridge hub (bridge mode). |
+| `REDHAND_BRIDGE_HOST` | `127.0.0.1` | Host the hub binds. Some VPN kill-switches block loopback WebSockets — bind the machine's LAN IP and set the same Hub host in the extension popup. |
 | `REDHAND_BRIDGE_TOKEN` | generated | Pin the bridge pairing token instead of the per-run random one. |
 
 Agent-side, the tools are self-explanatory:

@@ -1,7 +1,7 @@
 {
   "name": "redhand",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.3",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "engines": {
