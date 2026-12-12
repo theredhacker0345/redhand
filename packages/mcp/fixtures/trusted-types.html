@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head><title>Trusted Types fixture</title></head>
+<body>
+  <!-- Served with: Content-Security-Policy:
+       require-trusted-types-for 'script'
+       The pre-0.3.0 executor crashed here on its first snapshot:
+       TypeError: Failed to set the 'innerHTML' property on 'Element':
+       This document requires 'TrustedHTML' assignment. -->
+  <h1>Trusted Types page</h1>
+  <button id="tt-button">TT safe click</button>
+  <input id="tt-input" placeholder="tt field">
+  <script>
+    // The page itself plays by the TT rules too (no injection sinks).
+    document.addEventListener('DOMContentLoaded', function () {
+      var note = document.createElement('div');
+      note.id = 'tt-note';
+      note.textContent = 'TT note present';
+      document.body.appendChild(note);
+    });
+  </script>
+</body>
+</html>

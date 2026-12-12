@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head><title>Benchmark fixture</title></head>
+<body>
+  <h1>Benchmark fixture</h1>
+  <!-- Deterministic interactive surface for the snapshot benchmark:
+       120 rows x (button + input + link + checkbox) + a shadow host. -->
+  <div id="rows"></div>
+  <div id="host"></div>
+  <script>
+    var rows = document.getElementById('rows');
+    var html = '';
+    for (var i = 0; i < 120; i++) {
+      html += '<div class="row">' +
+        '<button class="row-btn">Row ' + i + ' action</button>' +
+        '<input class="row-input" placeholder="field ' + i + '">' +
+        '<a class="row-link" href="#row-' + i + '">link ' + i + '</a>' +
+        '<input type="checkbox" class="row-check">' +
+        '</div>';
+    }
+    rows.innerHTML = html;
+    var host = document.getElementById('host');
+    var root = host.attachShadow({ mode: 'open' });
+    var sh = '';
+    for (var j = 0; j < 20; j++) {
+      sh += '<button class="sh-btn">Shadow ' + j + '</button>';
+    }
+    root.innerHTML = sh;
+  </script>
+</body>
+</html>

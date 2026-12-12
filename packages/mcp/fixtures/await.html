@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head><title>Await fixture</title></head>
+<body>
+  <h1>Await fixture</h1>
+  <div id="spinner">Spinner frame</div>
+  <button id="trigger">Run async work</button>
+  <div id="result"></div>
+  <script>
+    document.getElementById('trigger').addEventListener('click', function () {
+      setTimeout(function () {
+        var s = document.getElementById('spinner');
+        if (s) { s.remove(); }
+        var r = document.getElementById('result');
+        r.textContent = 'Loaded marker 42';
+        var b = document.createElement('button');
+        b.className = 'result-action';
+        b.textContent = 'Result action';
+        r.appendChild(b);
+      }, 600);
+    });
+  </script>
+</body>
+</html>

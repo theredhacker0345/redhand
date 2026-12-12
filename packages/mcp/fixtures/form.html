@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head><title>Form fixture</title></head>
+<body>
+  <h1>Form fixture</h1>
+  <form id="profile" onsubmit="return false">
+    <label for="f-name">Full name</label>
+    <input id="f-name" name="name" type="text">
+
+    <label for="f-email">Email address</label>
+    <input id="f-email" name="email" type="email">
+
+    <label for="f-phone">Phone number</label>
+    <input id="f-phone" name="phone" type="tel">
+
+    <label for="f-role">Role</label>
+    <select id="f-role" name="role">
+      <option value="">choose…</option>
+      <option value="admin">admin</option>
+      <option value="viewer">viewer</option>
+      <option value="tester">tester</option>
+    </select>
+
+    <label><input id="f-news" name="newsletter" type="checkbox"> Newsletter</label>
+
+    <span>Plan</span>
+    <label><input type="radio" name="plan" value="free"> Free</label>
+    <label><input type="radio" name="plan" value="pro"> Pro</label>
+    <label><input type="radio" name="plan" value="team"> Team</label>
+
+    <label for="f-bio">Bio</label>
+    <textarea id="f-bio" name="bio"></textarea>
+
+    <input type="hidden" name="csrf" value="token-invisible">
+
+    <button id="f-submit" type="button">Save profile</button>
+  </form>
+  <pre id="dump"></pre>
+  <script>
+    document.getElementById('f-submit').addEventListener('click', function () {
+      var form = document.getElementById('profile');
+      var out = {};
+      new FormData(form).forEach(function (v, k) { out[k] = v; });
+      document.getElementById('dump').textContent = JSON.stringify(out);
+    });
+  </script>
+</body>
+</html>

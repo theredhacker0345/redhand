@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head><title>Shadow piercing fixture</title></head>
+<body>
+  <h1>Shadow fixture</h1>
+  <div id="open-host"></div>
+  <div id="closed-host"></div>
+  <div id="nested-host"></div>
+  <div id="slot-host"><button id="slotted">Slotted action</button></div>
+  <button id="plain">Plain button</button>
+  <div id="fixture-diag"></div>
+  <script>
+    // Page scripts run AFTER the executor install (document start), so every
+    // root created here must be recorded by the attachShadow patch. The
+    // closed root is built with createElement/appendChild (DOM APIs only).
+    var diag = [];
+    function step(name, fn) {
+      try { fn(); diag.push(name + ':ok'); } catch (e) { diag.push(name + ':FAIL ' + (e && e.message ? e.message : e)); }
+    }
+    step('open', function () {
+      var open = document.getElementById('open-host').attachShadow({ mode: 'open' });
+      open.innerHTML = '<button id="open-inner">Open shadow button</button>' +
+        '<input id="open-input" placeholder="shadow field">';
+    });
+    step('closed', function () {
+      var closed = document.getElementById('closed-host').attachShadow({ mode: 'closed' });
+      var closedBtn = document.createElement('button');
+      closedBtn.id = 'closed-inner';
+      closedBtn.textContent = 'Closed shadow button';
+      closed.appendChild(closedBtn);
+    });
+    step('nested', function () {
+      var nested = document.getElementById('nested-host').attachShadow({ mode: 'open' });
+      nested.innerHTML = '<div id="mid-host"></div>';
+      var mid = nested.querySelector('#mid-host');
+      var deep = mid.attachShadow({ mode: 'open' });
+      deep.innerHTML = '<button id="deep-inner">Deep nested button</button>';
+    });
+    step('slot', function () {
+      var slot = document.getElementById('slot-host').attachShadow({ mode: 'open' });
+      slot.innerHTML = '<div class="chrome"><slot></slot></div>';
+    });
+    document.getElementById('fixture-diag').setAttribute('data-diag', diag.join(' | '));
+  </script>
+</body>
+</html>

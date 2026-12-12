@@ -1,0 +1,11 @@
+<!doctype html>
+<html>
+<head><title>Frames fixture</title></head>
+<body>
+  <h1>Frames fixture</h1>
+  <!-- same-origin iframe: content MUST be pierced and indexed -->
+  <iframe id="same" src="/frames-inner.html" width="420" height="220"></iframe>
+  <!-- cross-origin iframe: must be skipped safely with a typed note -->
+  <iframe id="other" src="{{OTHER}}/frames-inner.html" width="200" height="120"></iframe>
+</body>
+</html>

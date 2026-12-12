@@ -25,3 +25,26 @@ jobs:
       # Provenance is enforced at publish time via `npm publish --provenance`
       # with the npm trusted-publishing workflow; this CI gate runs the full
       # lint/typecheck/build/test/audit chain that provenance attests to.
+
+  # Real-CDP integration harness: launches headless Chromium and drives the
+  # production attach path (BrowserSession.connect) against fixture pages —
+  # shadow-DOM piercing, Trusted Types, frames, await/console/downloads.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install Chrome for the integration harness
+        run: |
+          npx -y @puppeteer/browsers install chrome@stable --path "$HOME/.cache/redhand-browsers"
+          echo "REDHAND_CHROME_PATH=$(find "$HOME/.cache/redhand-browsers" -name chrome -type f | head -1)" >> "$GITHUB_ENV"
+      - name: Real-CDP integration tests
+        run: pnpm --filter redhand-mcp run test:e2e
+        env:
+          RUN_INTEGRATION: "1"

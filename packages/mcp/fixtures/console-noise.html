@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head><title>Console fixture</title></head>
+<body>
+  <h1>Console fixture</h1>
+  <button id="boom">Throw page error</button>
+  <script>
+    console.log('console fixture ready');
+    console.warn('console fixture warning');
+    console.error('console fixture error');
+    // Secret-shaped value: must arrive scrubbed in browser_console output.
+    console.log('token leaked as ghp_AAA111bbb222ccc333ddd444');
+    setTimeout(function () {
+      // Uncaught error -> Runtime.exceptionThrown -> pageerror entry.
+      setTimeout(function () { throw new Error('boom from fixture'); }, 0);
+    }, 50);
+  </script>
+</body>
+</html>
