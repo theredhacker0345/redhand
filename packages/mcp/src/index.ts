@@ -52,7 +52,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
         })
       : null;
 
-  const getSession = async (): Promise<BrowserSession> => {
+  const getBaseSession = async (): Promise<BrowserSession> => {
     if (state.session !== null) return state.session;
     if (mode === "cdp") {
       const cdpHost = process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1";
@@ -73,11 +73,23 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return state.session;
   };
 
+  /* Tab-scoped tools need a tab attached; pure tab management must not grab
+   * one — auto-attaching on browser_tabs hijacks whatever tab happens to be
+   * first in the strip (often one the user is actively using). */
+  const NO_ATTACH_TOOLS = new Set(["browser_tabs", "browser_switch_tab"]);
+  const sessionForTool = (toolName: string) => async (): Promise<BrowserSession> => {
+    const session = await getBaseSession();
+    if (!NO_ATTACH_TOOLS.has(toolName)) {
+      await session.ensureAttached();
+    }
+    return session;
+  };
+
   const server = new McpServer({ name: "redhand", version: "0.3.0" });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
-        const content = await tool.run(getSession, (args ?? {}) as Record<string, unknown>);
+        const content = await tool.run(sessionForTool(tool.name), (args ?? {}) as Record<string, unknown>);
         return { content };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -85,7 +97,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
       }
     });
   }
-  return { server, hub, getSession };
+  return { server, hub, getSession: sessionForTool("__default__") };
 }
 
 /**

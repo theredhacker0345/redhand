@@ -232,17 +232,23 @@ export class BrowserSession {
     return new BrowserSession(cdp, options);
   }
 
-  /** Discover the local CDP endpoint, connect, and attach to the first page target. */
+  /** Discover the local CDP endpoint and connect. Attachment is lazy: the
+   *  first tab-scoped tool attaches (see ensureAttached), so pure tab
+   *  management (listing, switching) never grabs a tab the user is using. */
   static async connect(opts: { port?: number; host?: string; wsUrl?: string } = {}): Promise<BrowserSession> {
     const wsUrl = opts.wsUrl ?? (await CdpClient.discover(opts.port ?? 9222, opts.host ?? "127.0.0.1")).wsUrl;
     const cdp = await CdpClient.connect(wsUrl);
-    const session = new BrowserSession(cdp);
-    const targets = await session.tabs();
+    return new BrowserSession(cdp);
+  }
+
+  /** Attach to the first page tab if nothing is attached yet. */
+  async ensureAttached(): Promise<void> {
+    if (this.sessionId !== null) return;
+    const targets = await this.tabs();
     const first = targets.find((t) => t.type === "page");
     if (first) {
-      await session.attachToTab(first.targetId);
+      await this.attachToTab(first.targetId);
     }
-    return session;
   }
 
   /** List browser page targets (titles/urls scrubbed + truncated). */

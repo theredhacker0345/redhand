@@ -326,19 +326,25 @@ export class BridgeHub {
     }
     if (method === "Target.attachToTarget") {
       const tabId = Number(params["targetId"]);
-      const reqId = this.nextExtReq();
-      this.pendingExt.set(reqId, {
-        resolve: (result) => {
-          void result;
-          this.replyToAgent(id, { sessionId: String(tabId) });
-        },
-        reject: (err) => this.rejectAgent(id, err.message),
-        timer: setTimeout(() => {
-          this.pendingExt.delete(reqId);
-          this.rejectAgent(id, "attach timed out over the bridge");
-        }, EXT_TIMEOUT_MS),
+      /* A previous agent session that died without detaching leaves our own
+         chrome.debugger attachment behind; the next attach then fails with
+         "Another debugger is already attached". Drop the stale one first —
+         detaching a tab nobody holds rejects harmlessly. */
+      void this.extDetachQuiet(tabId).then(() => {
+        const reqId = this.nextExtReq();
+        this.pendingExt.set(reqId, {
+          resolve: (result) => {
+            void result;
+            this.replyToAgent(id, { sessionId: String(tabId) });
+          },
+          reject: (err) => this.rejectAgent(id, err.message),
+          timer: setTimeout(() => {
+            this.pendingExt.delete(reqId);
+            this.rejectAgent(id, "attach timed out over the bridge");
+          }, EXT_TIMEOUT_MS),
+        });
+        this.sendToExtension({ op: "ext-attach", reqId, tabId });
       });
-      this.sendToExtension({ op: "ext-attach", reqId, tabId });
       return;
     }
     if (method === "Target.detachFromTarget") {
@@ -448,5 +454,25 @@ export class BridgeHub {
   private nextExtReq(): string {
     const id = `x${this.extReqCounter++}`;
     return id;
+  }
+
+  /**
+   * Best-effort drop of a chrome.debugger attachment we own on this tab.
+   * Resolves whether or not the tab was attached (a detach with no
+   * attachment rejects; that is not a failure here). Bounded so a dead
+   * extension cannot stall the attach path.
+   */
+  private extDetachQuiet(tabId: number): Promise<void> {
+    return new Promise((resolve) => {
+      const reqId = this.nextExtReq();
+      const finish = () => {
+        this.pendingExt.delete(reqId);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, 1500);
+      this.pendingExt.set(reqId, { resolve: finish, reject: finish, timer });
+      this.sendToExtension({ op: "ext-detach", reqId, tabId });
+    });
   }
 }
