@@ -5,7 +5,7 @@ import { BridgeHub, generatePairingToken } from "./bridge-hub.js";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
-export { BrowserSession, type HumanizeMode, type NetworkEntry } from "./session.js";
+export { BrowserSession, type HumanizeMode, type NetworkEntry, type ConsoleEntry, type DownloadEntry } from "./session.js";
 export { toolDefinitions, type ToolDefinition, type ToolResultContent } from "./tools.js";
 export { BridgeHub, generatePairingToken, type BridgeHubOptions, type BridgeHubTab } from "./bridge-hub.js";
 

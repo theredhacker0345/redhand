@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { CdpClient } from "@redhand/core";
 import type { BrowserHandle, FixtureServer } from "./harness.js";
 import { launchBrowser, probeLoopback, serveFixtures } from "./harness.js";
 
@@ -206,5 +210,57 @@ d("e2e: real CDP attach (headless Chromium)", () => {
     await expect(session!.waitFor({ text: "this text never appears" }, 700)).rejects.toMatchObject({
       code: "TIMEOUT",
     });
+  });
+
+  it("browser_console captures console noise and page errors, scrubbed", async () => {
+    const session = browser?.session;
+    await session?.navigate(fixtures!.url("/console-noise.html"));
+    await new Promise((r) => setTimeout(r, 600));
+    const entries = session!.console();
+    const levels = entries.map((e) => e.level);
+    expect(levels).toContain("log");
+    expect(levels).toContain("warning");
+    expect(levels).toContain("error");
+    expect(levels).toContain("pageerror");
+    const pageError = entries.find((e) => e.level === "pageerror");
+    expect(pageError?.text).toContain("boom from fixture");
+    // the fixture logs a secret-shaped token — it must never survive scrubbing
+    const leaked = entries.find((e) => e.text.includes("leaked as"));
+    expect(leaked).toBeDefined();
+    expect(leaked?.text).toContain("[REDACTED]");
+    expect(leaked?.text).not.toContain("ghp_");
+  });
+
+  it("browser_downloads captures the download lifecycle end to end", async () => {
+    const session = browser?.session;
+    const downloadDir = mkdtempSync(path.join(tmpdir(), "redhand-dl-"));
+    // route the browser's downloads to a temp dir via a browser-level connection
+    const { wsUrl } = await CdpClient.discover(browser!.port, browser!.host);
+    const browserLevel = await CdpClient.connect(wsUrl);
+    await browserLevel.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: downloadDir,
+      eventsEnabled: true,
+    });
+    try {
+      await session?.navigate(fixtures!.url("/download.html"));
+      const link = (await session!.snapshot()).elements.find((e) => e.text === "Download report");
+      expect(link).toBeDefined();
+      await session!.click(link!.index, "fast");
+      let completed: { filename?: string; state: string } | null = null;
+      for (let i = 0; i < 20 && completed === null; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        const { entries, available } = session!.downloads();
+        expect(available).toBe(true);
+        completed = entries.find((e) => e.state === "completed") ?? null;
+      }
+      expect(completed).not.toBeNull();
+      expect(completed?.filename).toBe("report.csv");
+      const files = readdirSync(downloadDir);
+      expect(files.some((f) => f.includes("report.csv"))).toBe(true);
+    } finally {
+      browserLevel.close();
+      rmSync(downloadDir, { recursive: true, force: true });
+    }
   });
 });

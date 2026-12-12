@@ -126,6 +126,8 @@ describe("tool handlers (fixture-driven session)", () => {
       browser_extract: { selector: ".row" },
       browser_fill: { fields: [{ field: "email", value: "x@example.com" }] },
       browser_await: { text: "ready" },
+      browser_console: {},
+      browser_downloads: {},
       browser_wait_settled: {},
       browser_network: {},
       browser_tabs: {},

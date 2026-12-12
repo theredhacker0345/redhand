@@ -67,6 +67,8 @@ export function findChromium(): string | null {
 export interface BrowserHandle {
   session: BrowserSession;
   port: number;
+  /** Host the debug endpoint actually bound (LAN interface on some builds). */
+  host: string;
   close: () => Promise<void>;
 }
 
@@ -166,6 +168,7 @@ export async function launchBrowser(): Promise<BrowserHandle> {
   return {
     session,
     port,
+    host: workingHost,
     close: async () => {
       await session.detach().catch(() => undefined);
       killTree(proc);

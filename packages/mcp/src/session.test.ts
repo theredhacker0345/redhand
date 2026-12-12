@@ -339,6 +339,91 @@ describe("browser_fill orchestration (fixture-driven)", () => {
   });
 });
 
+describe("browser_console + browser_downloads buffers (fixture-driven)", () => {
+  function makeBufferSession(browserEnableFails = false): { session: BrowserSession; socket: RoutingSocket } {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    if (browserEnableFails) {
+      socket.routes.set("Browser.setDownloadBehavior", () => {
+        throw new Error("Browser domain is not supported over this relay");
+      });
+    }
+    socket.routes.set("Runtime.evaluate", () => ({ result: { type: "object", value: { elements: [], piercing: PIERCING_EMPTY } } }));
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    return { session, socket };
+  }
+
+  it("captures console calls scrubbed plus pageerror entries, with since filtering", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    socket.emit(
+      "Runtime.consoleAPICalled",
+      { type: "error", args: [{ type: "string", value: "fetch failed for token ghp_AAA111bbb222ccc333ddd444" }] },
+      "sess-1",
+    );
+    socket.emit(
+      "Runtime.consoleAPICalled",
+      { type: "log", args: [{ type: "string", value: "app ready" }, { type: "number", value: 42 }] },
+      "sess-1",
+    );
+    socket.emit(
+      "Runtime.exceptionThrown",
+      { exceptionDetails: { text: "Uncaught", exception: { description: "Error: boom from fixture" } } },
+      "sess-1",
+    );
+    socket.emit(
+      "Runtime.consoleAPICalled",
+      { type: "log", args: [{ type: "string", value: "other tab" }] },
+      "sess-OTHER",
+    );
+    const entries = session.console();
+    expect(entries).toHaveLength(3);
+    expect(entries[0]).toMatchObject({ level: "error" });
+    expect(entries[0]?.text).toContain("[REDACTED]");
+    expect(entries[0]?.text).not.toContain("ghp_AAA");
+    expect(entries[1]).toMatchObject({ level: "log", text: "app ready 42" });
+    expect(entries[2]).toMatchObject({ level: "pageerror", text: "Error: boom from fixture" });
+    const since = entries[0]?.ts ?? 0;
+    expect(session.console(since).map((e) => e.level)).toEqual(["log", "pageerror"]);
+  });
+
+  it("captures download lifecycle at browser level and reports availability", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    expect(session.downloads().available).toBe(true);
+    socket.emit("Browser.downloadWillBegin", {
+      guid: "guid-1",
+      suggestedFilename: "report.csv",
+      url: "https://files.test/report.csv?token=secret123",
+    });
+    socket.emit("Browser.downloadProgress", { guid: "guid-1", state: "inProgress", receivedBytes: 10, totalBytes: 100 });
+    socket.emit("Browser.downloadProgress", { guid: "guid-1", state: "completed", receivedBytes: 100, totalBytes: 100 });
+    const { entries } = session.downloads();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      guid: "guid-1",
+      state: "completed",
+      filename: "report.csv",
+      receivedBytes: 100,
+      totalBytes: 100,
+    });
+    expect(entries[0]?.url).toContain("token=%5BREDACTED%5D");
+    expect(entries[0]?.url).not.toContain("secret123");
+  });
+
+  it("reports the download channel unavailable when setDownloadBehavior is rejected", async () => {
+    const { session } = makeBufferSession(true);
+    await session.attachToTab("tab-1");
+    const { entries, available } = session.downloads();
+    expect(available).toBe(false);
+    expect(entries).toHaveLength(0);
+  });
+});
+
 describe("browser_await (fixture-driven)", () => {
   function makeAwaitSession(sequences: Array<Record<string, unknown>>): { session: BrowserSession; socket: RoutingSocket } {
     let call = 0;

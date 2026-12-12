@@ -40,6 +40,22 @@ export interface NetworkEntry {
   resourceType?: string;
 }
 
+export interface ConsoleEntry {
+  ts: number;
+  level: string;
+  text: string;
+}
+
+export interface DownloadEntry {
+  ts: number;
+  guid: string;
+  state: "started" | "inProgress" | "completed" | "canceled" | string;
+  filename?: string;
+  url: string;
+  receivedBytes?: number;
+  totalBytes?: number;
+}
+
 const networkRequestSchema = z.object({
   requestId: z.string(),
   request: z.object({ url: z.string(), method: z.string() }),
@@ -49,6 +65,37 @@ const networkResponseSchema = z.object({
   response: z.object({ status: z.number(), mimeType: z.string() }),
 });
 const screenshotSchema = z.object({ data: z.string().min(1) });
+const consoleCallSchema = z.object({
+  type: z.string(),
+  args: z
+    .array(
+      z
+        .object({
+          type: z.string().optional(),
+          value: z.unknown().optional(),
+          description: z.string().optional(),
+        })
+        .passthrough(),
+    )
+    .default([]),
+});
+const exceptionThrownSchema = z.object({
+  exceptionDetails: z.object({
+    text: z.string(),
+    exception: z.object({ description: z.string().optional() }).optional(),
+  }),
+});
+const downloadWillBeginSchema = z.object({
+  guid: z.string(),
+  suggestedFilename: z.string(),
+  url: z.string(),
+});
+const downloadProgressSchema = z.object({
+  guid: z.string(),
+  state: z.string(),
+  receivedBytes: z.number().optional(),
+  totalBytes: z.number().optional(),
+});
 
 /** Credential-looking query parameter names — values get masked in URLs. */
 const CRED_PARAM = /(access_token|refresh_token|id_token|api[-_]?key|apikey|token|secret|client_secret|signature|sig|password|passwd|pwd|session[-_]?id|sessionid|sid|auth|jwt|nonce|key|credential|otp)$/i;
@@ -131,6 +178,8 @@ export function parseKeySpec(spec: string): {
 }
 
 const MAX_NETWORK_BUFFER = 1000;
+const MAX_CONSOLE_BUFFER = 1000;
+const MAX_DOWNLOAD_BUFFER = 200;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -149,6 +198,9 @@ export class BrowserSession {
   private primaryTargetId: string | null = null;
   private primaryTitle = "a tab";
   private readonly networkBuffer: NetworkEntry[] = [];
+  private readonly consoleBuffer: ConsoleEntry[] = [];
+  private readonly downloadBuffer: DownloadEntry[] = [];
+  private downloadsAvailable = false;
   private cursor: Point | null = null;
   private readonly rng: Rng = new Rng();
   /** Lazily-attached sessions for OTHER page tabs (toast broadcast). */
@@ -220,7 +272,10 @@ export class BrowserSession {
     this.primaryTitle = tabs.find((t) => t.targetId === targetId)?.title?.slice(0, 48) ?? "a tab";
     await this.cdp.send("Page.enable", {}, { sessionId: this.sessionId });
     await this.cdp.send("Network.enable", {}, { sessionId: this.sessionId });
+    await this.cdp.send("Runtime.enable", {}, { sessionId: this.sessionId });
     this.bindNetworkHandlers(this.sessionId);
+    this.bindConsoleHandlers(this.sessionId);
+    await this.enableDownloads();
     await this.ensureExecutor();
   }
 
@@ -320,6 +375,77 @@ export class BrowserSession {
     this.networkBuffer.push(entry);
     if (this.networkBuffer.length > MAX_NETWORK_BUFFER) {
       this.networkBuffer.splice(0, this.networkBuffer.length - MAX_NETWORK_BUFFER);
+    }
+  }
+
+  private bindConsoleHandlers(sessionId: string): void {
+    this.cdp.on(
+      "Runtime.consoleAPICalled",
+      (raw, sid) => {
+        if (sid !== sessionId) return;
+        const p = consoleCallSchema.parse(raw);
+        const text = p.args
+          .map((a) => String(a.value ?? a.description ?? ""))
+          .join(" ")
+          .slice(0, 500);
+        this.pushConsole({ ts: Date.now(), level: p.type, text: scrubSecrets(text) });
+      },
+      sessionId,
+    );
+    this.cdp.on(
+      "Runtime.exceptionThrown",
+      (raw, sid) => {
+        if (sid !== sessionId) return;
+        const p = exceptionThrownSchema.parse(raw);
+        const text = (p.exceptionDetails.exception?.description ?? p.exceptionDetails.text).slice(0, 500);
+        this.pushConsole({ ts: Date.now(), level: "pageerror", text: scrubSecrets(text) });
+      },
+      sessionId,
+    );
+  }
+
+  private pushConsole(entry: ConsoleEntry): void {
+    this.consoleBuffer.push(entry);
+    if (this.consoleBuffer.length > MAX_CONSOLE_BUFFER) {
+      this.consoleBuffer.splice(0, this.consoleBuffer.length - MAX_CONSOLE_BUFFER);
+    }
+  }
+
+  /**
+   * Enable browser-level download events. Browser.* commands only exist on a
+   * real browser-level CDP connection — the bridge relays target-scoped
+   * chrome.debugger only, so failure here is non-fatal and reported honestly.
+   */
+  private async enableDownloads(): Promise<void> {
+    try {
+      /* Browser.enable no longer exists in modern Chromium — download events
+         ride on setDownloadBehavior(eventsEnabled) alone. */
+      await this.cdp.send("Browser.setDownloadBehavior", { behavior: "default", eventsEnabled: true });
+      this.cdp.on("Browser.downloadWillBegin", (raw) => {
+        const p = downloadWillBeginSchema.parse(raw);
+        this.pushDownload({ ts: Date.now(), guid: p.guid, state: "started", filename: p.suggestedFilename, url: scrubUrl(p.url) });
+      });
+      this.cdp.on("Browser.downloadProgress", (raw) => {
+        const p = downloadProgressSchema.parse(raw);
+        const entry = this.downloadBuffer.findLast((e) => e.guid === p.guid);
+        if (entry) {
+          entry.state = p.state;
+          if (p.receivedBytes !== undefined) entry.receivedBytes = p.receivedBytes;
+          if (p.totalBytes !== undefined) entry.totalBytes = p.totalBytes;
+        } else {
+          this.pushDownload({ ts: Date.now(), guid: p.guid, state: p.state, url: "" });
+        }
+      });
+      this.downloadsAvailable = true;
+    } catch {
+      this.downloadsAvailable = false;
+    }
+  }
+
+  private pushDownload(entry: DownloadEntry): void {
+    this.downloadBuffer.push(entry);
+    if (this.downloadBuffer.length > MAX_DOWNLOAD_BUFFER) {
+      this.downloadBuffer.splice(0, this.downloadBuffer.length - MAX_DOWNLOAD_BUFFER);
     }
   }
 
@@ -673,6 +799,21 @@ export class BrowserSession {
       return [...this.networkBuffer];
     }
     return this.networkBuffer.filter((e) => e.ts > since);
+  }
+
+  /** Console + pageerror entries captured since the given timestamp. */
+  console(since?: number): ConsoleEntry[] {
+    if (since === undefined) {
+      return [...this.consoleBuffer];
+    }
+    return this.consoleBuffer.filter((e) => e.ts > since);
+  }
+
+  /** Download events with availability note (browser-level channel required). */
+  downloads(since?: number): { entries: DownloadEntry[]; available: boolean } {
+    const entries =
+      since === undefined ? [...this.downloadBuffer] : this.downloadBuffer.filter((e) => e.ts > since);
+    return { entries, available: this.downloadsAvailable };
   }
 
   /** Resolve when the page has been mutation-quiet for 450ms (5s cap). */
