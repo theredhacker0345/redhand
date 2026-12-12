@@ -101,22 +101,27 @@ export async function main(): Promise<void> {
   // serve call — a second hub bind would then crash a perfectly good one.
   if (mainStarted) return;
   mainStarted = true;
-  const { server, hub } = createServer({ mode: "bridge" });
+  const mode = (process.env["REDHAND_MODE"] === "cdp" ? "cdp" : "bridge") as "bridge" | "cdp";
+  const { server, hub } = createServer({ mode });
   // Register the EOF hook before anything that can await: a client that dies
   // mid-startup must not leave a hub holding the port behind a dead pipe.
   process.stdin.once("end", () => shutdownAfterStdioClose(hub));
-  if (hub !== null) {
+  if (mode === "bridge" && hub !== null) {
     // Bind BEFORE announcing. v0.2.0 logged "listening" here without ever
     // calling hub.start(), so the extension got connection-refused (issue #1).
     await hub.start();
+    process.stderr.write(
+      `redhand bridge hub listening on ${hub.extensionUrl}\n` +
+        `pairing token: ${hub.pairingToken}\n` +
+        `paste this token into the redhand-bridge extension popup (one time)\n`,
+    );
+  } else {
+    process.stderr.write(
+      `redhand cdp attach mode — waiting for a browser on port ${process.env["REDHAND_CDP_PORT"] ?? 9222}\n`,
+    );
   }
-  process.stderr.write(
-    `redhand bridge hub listening on ${hub?.extensionUrl}\n` +
-      `pairing token: ${hub?.pairingToken}\n` +
-      `paste this token into the redhand-bridge extension popup (one time)\n`,
-  );
   await server.connect(new StdioServerTransport());
-  process.stderr.write("redhand MCP ready (stdio) — browser attaches lazily via the bridge\n");
+  process.stderr.write(`redhand MCP ready (stdio, ${mode} mode) — attach happens lazily on first tool call\n`);
 }
 
 const invokedDirectly = process.argv[1]?.includes("mcp");
