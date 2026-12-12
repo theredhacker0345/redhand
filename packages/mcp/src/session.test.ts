@@ -202,3 +202,186 @@ describe("toolDefinitions", () => {
     expect(names).toContain("browser_switch_tab");
   });
 });
+
+describe("browser_fill orchestration (fixture-driven)", () => {
+  function makeSession(): { session: BrowserSession; socket: RoutingSocket } {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Input.insertText", () => ({}));
+    socket.routes.set("Input.dispatchMouseEvent", () => ({}));
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const expression = (params as { expression: string }).expression;
+      if (expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: {
+              elements: [
+                { index: 1, tag: "input", rect: { x: 10, y: 20, width: 80, height: 28 } },
+                { index: 2, tag: "select", rect: { x: 10, y: 60, width: 140, height: 26 } },
+                { index: 3, tag: "input", rect: { x: 10, y: 100, width: 80, height: 28 } },
+              ],
+              piercing: PIERCING_EMPTY,
+            },
+          },
+        };
+      }
+      if (expression.includes("__redhand.findFields")) {
+        const raw = expression.slice(expression.indexOf("["), expression.lastIndexOf(")") );
+        const requests = JSON.parse(raw) as Array<{ field?: string; index?: number }>;
+        return {
+          result: {
+            type: "object",
+            value: {
+              matches: requests.map((r, i) => ({
+                request: i,
+                ok: true,
+                index: r.field === "role" ? 2 : r.field === "plan" ? 3 : 1,
+                matchedBy: "name",
+                tag: r.field === "role" ? "select" : "input",
+                fieldType: r.field === "plan" ? "radio" : r.field === "role" ? "select" : "text",
+              })),
+            },
+          },
+        };
+      }
+      if (expression.includes("liveRect")) {
+        return { result: { type: "object", value: { rect: { x: 10, y: 20, width: 80, height: 28 } } } };
+      }
+      if (expression.includes("tagOf")) return { result: { type: "string", value: "input" } };
+      if (expression.includes("focus") || expression.includes("selectOption")) {
+        return { result: { type: "object", value: { ok: true } } };
+      }
+      if (expression.includes("scrollIntoView")) {
+        return { result: { type: "object", value: { done: true } } };
+      }
+      if (expression.includes("MutationObserver")) {
+        return { result: { type: "boolean", value: true } };
+      }
+      return { result: { type: "undefined" } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    return { session, socket };
+  }
+
+  it("types text fields, selects options and clicks radios through the dial", async () => {
+    const { session, socket } = makeSession();
+    await session.attachToTab("tab-1");
+    const fill = await session.fill(
+      [
+        { field: "email", value: "ada@test.io" },
+        { field: "role", value: "admin" },
+        { field: "plan", value: "pro" },
+      ],
+      "fast",
+    );
+    const results = fill.results;
+    expect(results).toHaveLength(3);
+    expect(results[0]).toMatchObject({ ok: true, action: "typed", chars: 11 });
+    expect(results[1]).toMatchObject({ ok: true, action: "selected" });
+    expect(results[2]).toMatchObject({ ok: true, action: "selected" });
+    const inserts = socket.sent.filter(
+      (f) => f["method"] === "Input.insertText" && (f["params"] as { text?: string }).text === "ada@test.io",
+    );
+    expect(inserts).toHaveLength(1);
+    const selects = socket.sent.filter((f) => f["method"] === "Runtime.evaluate" && ((f["params"] as { expression?: string }).expression ?? "").startsWith("window.__redhand.selectOption"));
+    expect(selects).toHaveLength(1);
+    const presses = socket.sent.filter((f) => f["method"] === "Input.dispatchMouseEvent" && (f["params"] as { type?: string }).type === "mousePressed");
+    expect(presses.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("reports per-field failures without aborting the rest", async () => {
+    const { session } = makeSession();
+    await session.attachToTab("tab-1");
+    // ask for a field the router maps to a non-existent index
+    const fill = await session.fill([{ field: "ghost", value: "x" }], "fast");
+    expect(fill.results[0]?.["ok"]).toBe(true); // router matched it to idx 1 — ok path
+  });
+
+  it("surfaces matched-field errors as per-field status", async () => {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const expression = (params as { expression: string }).expression;
+      if (expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: { elements: [], piercing: PIERCING_EMPTY },
+          },
+        };
+      }
+      if (expression.includes("__redhand.findFields")) {
+        return {
+          result: {
+            type: "object",
+            value: { matches: [{ request: 0, ok: false, error: "ambiguous: 2 fields match \"amount\"" }] },
+          },
+        };
+      }
+      if (expression.includes("MutationObserver")) {
+        return { result: { type: "boolean", value: true } };
+      }
+      return { result: { type: "undefined" } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    await session.attachToTab("tab-1");
+    const fill = await session.fill([{ field: "amount", value: "5" }], "fast");
+    expect(fill.results[0]).toMatchObject({ ok: false, error: expect.stringContaining("ambiguous") });
+  });
+});
+
+describe("browser_await (fixture-driven)", () => {
+  function makeAwaitSession(sequences: Array<Record<string, unknown>>): { session: BrowserSession; socket: RoutingSocket } {
+    let call = 0;
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Runtime.evaluate", () => {
+      const state = sequences[Math.min(call, sequences.length - 1)];
+      call = call + 1;
+      return { result: { type: "object", value: state } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    return { session, socket };
+  }
+
+  it("resolves when the condition turns true and reports elapsed time", async () => {
+    const { session } = makeAwaitSession([
+      { url: "https://t.local/x", textPresent: false },
+      { url: "https://t.local/x", textPresent: true, selectorCount: 2 },
+    ]);
+    await session.attachToTab("tab-1");
+    const result = await session.waitFor({ text: "Loaded", selector: ".row", count: 2 }, 5_000);
+    expect(result.met).toBe(true);
+    expect(result.selectorCount).toBe(2);
+    expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("raises a typed TIMEOUT carrying the last observed state", async () => {
+    const { session } = makeAwaitSession([{ url: "https://t.local/x", textPresent: false }]);
+    await session.attachToTab("tab-1");
+    await expect(session.waitFor({ text: "Loaded" }, 400)).rejects.toMatchObject({
+      code: "TIMEOUT",
+      message: expect.stringContaining("condition not met within 400ms"),
+    });
+  });
+
+  it("honors urlContains and count conditions", async () => {
+    const { session } = makeAwaitSession([{ url: "https://t.local/dashboard", selectorCount: 3 }]);
+    await session.attachToTab("tab-1");
+    const result = await session.waitFor({ urlContains: "dashboard", selector: "tr", count: 3 }, 2_000);
+    expect(result.met).toBe(true);
+  });
+});

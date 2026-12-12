@@ -11,10 +11,14 @@ import {
   snapshot as coreSnapshot,
   renderSnapshot,
   renderPiercing,
+  findFields as coreFindFields,
+  extract as coreExtract,
+  checkAwait as coreCheckAwait,
   type RedhandElement,
   type SnapshotDiff,
   type SnapshotEnvelope,
   type PiercingReport,
+  type ExtractResult,
   type TargetInfo,
 } from "@redhand/core";
 import { Rng, cadence, dwell, mousePath, type Point } from "@redhand/humanize";
@@ -522,6 +526,102 @@ export class BrowserSession {
   async select(index: number, value: string): Promise<boolean> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
     return coreSelectOption(this.cdp, this.sessionId, index, value);
+  }
+
+  /**
+   * Fill many form fields in one call. Fields match by associated label,
+   * aria-label, name, id, placeholder, or explicit index (executor-side
+   * matching over the pierced tree); values go in through the humanize
+   * typing dial. Returns per-field status.
+   */
+  async fill(
+    requests: Array<{ index?: number; field?: string; value: string }>,
+    mode: HumanizeMode = "natural",
+  ): Promise<{ results: Array<Record<string, unknown>> }> {
+    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    await this.snapshot();
+    const found = await coreFindFields(this.cdp, this.sessionId, requests);
+    const results: Array<Record<string, unknown>> = [];
+    for (const match of found.matches) {
+      if (!match.ok || match.index === undefined) {
+        results.push({ request: match.request, ok: false, error: match.error ?? "not matched" });
+        continue;
+      }
+      const request = requests[match.request];
+      const value = request?.value ?? "";
+      try {
+        if (match.tag === "select") {
+          const ok = await this.select(match.index, value);
+          results.push({
+            request: match.request,
+            ok,
+            index: match.index,
+            matchedBy: match.matchedBy,
+            action: ok ? "selected" : "option not found",
+          });
+        } else if (match.fieldType === "checkbox") {
+          const want = /^(true|on|yes|1)$/i.test(value.trim());
+          const is = match.checked === true;
+          if (want !== is) {
+            await this.click(match.index, mode);
+          }
+          results.push({
+            request: match.request,
+            ok: true,
+            index: match.index,
+            matchedBy: match.matchedBy,
+            action: want === is ? `already-${is ? "checked" : "unchecked"}` : want ? "checked" : "unchecked",
+          });
+        } else if (match.fieldType === "radio") {
+          await this.click(match.index, mode);
+          results.push({ request: match.request, ok: true, index: match.index, matchedBy: match.matchedBy, action: "selected" });
+        } else {
+          const typed = await this.type(match.index, value, mode);
+          results.push({ request: match.request, ok: true, index: match.index, matchedBy: match.matchedBy, action: "typed", chars: typed.chars });
+        }
+      } catch (err) {
+        results.push({
+          request: match.request,
+          ok: false,
+          index: match.index,
+          error: err instanceof RedhandError ? `${err.code}: ${err.message}` : String(err),
+        });
+      }
+    }
+    return { results };
+  }
+
+  /**
+   * Wait for a condition: text present/gone, selector count, URL fragment.
+   * Polls the executor's pierced view; typed TIMEOUT on expiry.
+   */
+  async waitFor(
+    spec: { text?: string; gone?: string; selector?: string; count?: number; urlContains?: string },
+    timeoutMs = 10_000,
+  ): Promise<{ met: true; elapsedMs: number; selectorCount?: number; url?: string }> {
+    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    for (;;) {
+      const last = await coreCheckAwait(this.cdp, this.sessionId, spec);
+      const urlOk = spec.urlContains === undefined || last.url.includes(spec.urlContains);
+      const textOk = spec.text === undefined || last.textPresent === true;
+      const goneOk = spec.gone === undefined || last.textGone === true;
+      const selectorOk = spec.selector === undefined || (last.selectorCount ?? 0) >= (spec.count ?? 1);
+      if (urlOk && textOk && goneOk && selectorOk) {
+        return { met: true, elapsedMs: Date.now() - started, selectorCount: last.selectorCount, url: last.url };
+      }
+      if (Date.now() >= deadline) {
+        throw new RedhandError("TIMEOUT", `condition not met within ${timeoutMs}ms`, { spec, lastState: last });
+      }
+      await sleep(250);
+    }
+  }
+
+  /** Structured extraction: tables to header-keyed rows, cards to field maps. */
+  async extract(spec: { selector?: string; anchorIndex?: number; limit?: number }): Promise<ExtractResult> {
+    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    return coreExtract(this.cdp, this.sessionId, spec);
   }
 
   /** Insert trusted text at the currently focused element (CDP Input domain). */

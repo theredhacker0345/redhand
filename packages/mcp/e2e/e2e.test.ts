@@ -123,4 +123,88 @@ d("e2e: real CDP attach (headless Chromium)", () => {
     expect(p50).toBeLessThan(250);
     process.stderr.write(`[bench] snapshot p50=${p50}ms p95=${p95}ms n=${samples.length}\n`);
   });
+
+  it("browser_extract pulls header-keyed rows, cell arrays and redacted cards", async () => {
+    const session = browser?.session;
+    await session?.navigate(fixtures!.url("/tables.html"));
+    await session!.snapshot();
+    const users = await session!.extract({ selector: "#users" });
+    expect(users.tables).toHaveLength(1);
+    expect(users.tables[0]?.headers).toEqual(["Name", "Role", "Repo"]);
+    expect(users.tables[0]?.rows[0]).toEqual({ Name: "Ada", Role: "admin", Repo: "redhand" });
+    expect(users.tables[0]?.rows).toHaveLength(3);
+
+    const raw = await session!.extract({ selector: "#raw" });
+    expect(raw.tables[0]?.rows).toEqual([["r1c1", "r1c2"], ["r2c1", "r2c2"]]);
+
+    const cards = await session!.extract({ selector: "#cards li" });
+    expect(cards.records).toHaveLength(2);
+    expect(cards.records[0]?.["text"]).toContain("Alice");
+    expect(cards.records[0]?.["note"]).toBe("first note");
+    expect(cards.records[1]?.["api_key"]).toBe("[REDACTED credential field]");
+    expect(cards.records[1]?.["href"]).toContain("token=[REDACTED]");
+    expect(cards.records[1]?.["href"]).not.toContain("abcdef123456789");
+  });
+
+  it("browser_fill fills every field type and reports per-field status", async () => {
+    const session = browser?.session;
+    await session?.navigate(fixtures!.url("/form.html"));
+    const snap = await session!.snapshot();
+    expect(snap.elements.length).toBeGreaterThan(5);
+    const fill = await session!.fill(
+      [
+        { field: "Full name", value: "Ada Lovelace" },
+        { field: "Email address", value: "ada@analytical.engines" },
+        { field: "Phone number", value: "+15550001111" },
+        { field: "Role", value: "admin" },
+        { field: "Newsletter", value: "true" },
+        { field: "Plan", value: "pro" },
+        { field: "Bio", value: "First programmer." },
+        { field: "csrf", value: "should-not-match" },
+      ],
+      "fast",
+    );
+    const results = fill.results;
+    expect(results).toHaveLength(8);
+    for (let i = 0; i < 7; i++) {
+      expect(results[i]?.["ok"]).toBe(true);
+    }
+    // hidden csrf input is deliberately not matched
+    expect(results[7]).toMatchObject({ ok: false });
+    expect(String(results[7]?.["error"])).toContain("no visible field matches");
+
+    // submit and verify the form state through the page's own dump
+    const submit = snap.elements.find((e) => e.text === "Save profile");
+    expect(submit).toBeDefined();
+    await session!.click(submit!.index, "fast");
+    const dump = (await session!.evaluate(
+      "document.getElementById('dump').textContent",
+    )) as string;
+    const parsed = JSON.parse(dump) as Record<string, string>;
+    expect(parsed["name"]).toBe("Ada Lovelace");
+    expect(parsed["email"]).toBe("ada@analytical.engines");
+    expect(parsed["phone"]).toBe("+15550001111");
+    expect(parsed["role"]).toBe("admin");
+    expect(parsed["newsletter"]).toBe("on");
+    expect(parsed["plan"]).toBe("pro");
+    expect(parsed["bio"]).toBe("First programmer.");
+    expect(parsed["csrf"]).toBe("token-invisible"); // untouched
+  });
+
+  it("browser_await waits out conditions and times out with a typed error", async () => {
+    const session = browser?.session;
+    await session?.navigate(fixtures!.url("/await.html"));
+    const trigger = (await session!.snapshot()).elements.find((e) => e.text === "Run async work");
+    expect(trigger).toBeDefined();
+    await session!.click(trigger!.index, "fast");
+    const met = await session!.waitFor(
+      { text: "Loaded marker 42", selector: "button.result-action", gone: "Spinner frame", urlContains: "await.html" },
+      6_000,
+    );
+    expect(met.met).toBe(true);
+    expect(met.selectorCount).toBe(1);
+    await expect(session!.waitFor({ text: "this text never appears" }, 700)).rejects.toMatchObject({
+      code: "TIMEOUT",
+    });
+  });
 });

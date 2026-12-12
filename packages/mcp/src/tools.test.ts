@@ -82,6 +82,27 @@ describe("tool handlers (fixture-driven session)", () => {
       if (expression.includes("MutationObserver")) {
         return { result: { type: "boolean", value: true } };
       }
+      if (expression.includes("__redhand.extract")) {
+        return {
+          result: {
+            type: "object",
+            value: { selector: ".row", matched: 1, truncated: false, tables: [], records: [{ tag: "div", text: "row" }] },
+          },
+        };
+      }
+      if (expression.includes("__redhand.findFields")) {
+        return {
+          result: {
+            type: "object",
+            value: { matches: [{ request: 0, ok: true, index: 2, matchedBy: "name", tag: "input", fieldType: "email" }] },
+          },
+        };
+      }
+      if (expression.includes("__redhand.checkAwait")) {
+        return {
+          result: { type: "object", value: { url: "https://t.local/", textPresent: true } },
+        };
+      }
       if (expression.includes("JSON.stringify")) {
         return { result: { type: "string", value: '{"ok":true}' } };
       }
@@ -102,6 +123,9 @@ describe("tool handlers (fixture-driven session)", () => {
       browser_hover: { index: 1, humanize: "fast" },
       browser_evaluate: { expression: "JSON.stringify({ok:true})" },
       browser_screenshot: {},
+      browser_extract: { selector: ".row" },
+      browser_fill: { fields: [{ field: "email", value: "x@example.com" }] },
+      browser_await: { text: "ready" },
       browser_wait_settled: {},
       browser_network: {},
       browser_tabs: {},
