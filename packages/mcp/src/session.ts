@@ -227,6 +227,8 @@ export class BrowserSession {
     if (this.sessionId === null) return;
     const safe1 = line1.replace(/'/g, "");
     const safe2 = (line2 ?? this.primaryTitle).replace(/'/g, "").slice(0, 60);
+    /* DOM APIs only — innerHTML throws on Trusted Types pages (same root
+       cause as the executor overlay fix); textContent is injection-proof. */
     const toastScript =
       `(function(){if(document.visibilityState!=='visible')return;` +
       `var r=document.body||document.documentElement;if(!r)return;` +
@@ -239,8 +241,13 @@ export class BrowserSession {
       `opacity:0;transform:translateY(8px);transition:opacity .25s ease,transform .25s ease;` +
       `background:rgba(11,14,20,.92);color:#E6E9EF;font-family:ui-monospace,Menlo,Consolas,monospace;` +
       `font-size:11.5px');` +
-      `el.innerHTML='<span style="width:8px;height:8px;border-radius:50%;background:#FF3B4E;flex:0 0 auto"></span>` +
-      `<div><div class="rh-t1"></div><div class="rh-t2" style="color:#8B93A5;margin-top:2px"></div></div>';` +
+      `var p=document.createElement('span');` +
+      `p.setAttribute('style','width:8px;height:8px;border-radius:50%;background:#FF3B4E;flex:0 0 auto');` +
+      `var b=document.createElement('div');` +
+      `var t1=document.createElement('div');t1.className='rh-t1';` +
+      `var t2=document.createElement('div');t2.className='rh-t2';` +
+      `t2.setAttribute('style','color:#8B93A5;margin-top:2px');` +
+      `b.appendChild(t1);b.appendChild(t2);el.appendChild(p);el.appendChild(b);` +
       `r.appendChild(el);}` +
       `el.querySelector('.rh-t1').textContent='${safe1}';` +
       `el.querySelector('.rh-t2').textContent='${safe2}';` +

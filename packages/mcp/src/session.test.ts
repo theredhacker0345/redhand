@@ -169,6 +169,8 @@ describe("BrowserSession (fixture-driven)", () => {
     expect(expression).toContain("visibilityState");
     expect(expression).toContain("redhand-tab-toast");
     expect(expression).toContain("working in another tab: Test Page");
+    // Trusted Types safety: the toast must be built with DOM APIs, never innerHTML
+    expect(expression).not.toContain("innerHTML");
     // primary tab is never toasted
     const sessionIds = evals.map((f) => f["sessionId"]);
     expect(sessionIds.every((s) => s !== "sess-1" || evals.length === 1)).toBe(true);

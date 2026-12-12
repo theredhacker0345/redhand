@@ -44,6 +44,8 @@ interface ExecutorApi {
   cursorMove: (x: number, y: number) => void;
   cursorClick: (x: number, y: number) => void;
   hideOverlay: () => { done: boolean };
+  announce: (kind: string) => void;
+  showToast: (line1: string, line2?: string) => void;
 }
 
 function api(): ExecutorApi {
@@ -163,6 +165,36 @@ describe("executor", () => {
     expect(banner?.textContent).toContain("redhand is operating:");
     expect(banner?.textContent).toContain("localhost");
     expect(document.getElementById("redhand-cursor-overlay")).not.toBeNull();
+  });
+
+  it("never assigns innerHTML — Trusted Types pages (require-trusted-types-for) crashed snapshots", () => {
+    // Root-cause regression guard: on a page with `require-trusted-types-for
+    // 'script'`, ANY innerHTML assignment throws TypeError and made snapshot()
+    // impossible. Every overlay node must be built via createElement/
+    // textContent/appendChild/createElementNS instead.
+    expect(EXECUTOR_SOURCE).not.toMatch(/\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write/);
+  });
+
+  it("builds the cursor overlay as a real SVG via createElementNS", () => {
+    setupWindow(SIMPLE_PAGE);
+    api().snapshot();
+    const cursor = document.getElementById("redhand-cursor-overlay");
+    const svg = cursor?.querySelector("svg");
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
+    expect(svg?.querySelector("path")?.getAttribute("fill")).toBe("#FF3B4E");
+  });
+
+  it("builds the viewed-card and toast with textContent (injection-proof)", () => {
+    setupWindow(`<button data-x="10" data-y="20">ok</button>`);
+    api().snapshot();
+    api().announce("viewed");
+    api().showToast("line one", "line two<script>alert(1)</script>");
+    const toast = document.getElementById("redhand-tab-toast");
+    expect(toast?.querySelector(".rh-t1")?.textContent).toBe("line one");
+    expect(toast?.querySelector(".rh-t2")?.textContent).toBe("line two<script>alert(1)</script>");
+    const card = document.getElementById("redhand-view-card");
+    expect(card?.textContent).toContain("agent viewed this page");
   });
 
   it("cursorMove positions and reveals the cursor", () => {

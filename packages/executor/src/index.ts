@@ -63,11 +63,18 @@ export const EXECUTOR_SOURCE = `
         + 'border-radius:4px;border:1px solid rgba(255,59,78,.45);border-left:3px solid #FF3B4E;'
         + 'box-shadow:0 4px 18px rgba(0,0,0,.5);opacity:.96;white-space:nowrap;max-width:62vw;'
         + 'overflow:hidden;transition:opacity .3s ease;' + GLASS + 'font-size:11.5px;');
-      b.innerHTML = '<span class="rh-pulse"></span><span class="rh-banner-text"></span>';
-      document.body.appendChild(b);
-      var pulse = b.querySelector('.rh-pulse');
+      /* Built with DOM APIs only — innerHTML assignment throws on pages with a
+         Trusted Types CSP (require-trusted-types-for), which made snapshots
+         impossible there. textContent/appendChild never need TrustedHTML. */
+      var pulse = document.createElement('span');
+      pulse.className = 'rh-pulse';
       pulse.setAttribute('style', 'width:8px;height:8px;border-radius:50%;background:#FF3B4E;'
         + 'flex:0 0 auto;animation:rhPulse 1.6s ease-in-out infinite;');
+      var label = document.createElement('span');
+      label.className = 'rh-banner-text';
+      b.appendChild(pulse);
+      b.appendChild(label);
+      document.body.appendChild(b);
       var style = document.createElement('style');
       style.textContent = '@keyframes rhPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}';
       document.head.appendChild(style);
@@ -79,9 +86,7 @@ export const EXECUTOR_SOURCE = `
       c.setAttribute('style', 'position:fixed;left:0;top:0;z-index:2147483646;pointer-events:none;'
         + 'width:20px;height:20px;transform:translate(-100px,-100px);transition:transform 50ms linear;'
         + 'opacity:0;filter:drop-shadow(0 1px 4px rgba(255,59,78,.6))');
-      c.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24">'
-        + '<path d="M4 2 L20 12 L12 13.5 L15.5 21 L13 22 L9.5 14.5 L4 19 Z" '
-        + 'fill="#FF3B4E" stroke="#ffffff" stroke-width="1.1"/></svg>';
+      c.appendChild(buildCursorSvg(20));
       document.body.appendChild(c);
     }
   }
@@ -120,10 +125,24 @@ export const EXECUTOR_SOURCE = `
         + 'border-radius:4px;border:1px solid rgba(255,59,78,.45);border-left:3px solid #FF3B4E;'
         + 'box-shadow:0 8px 28px rgba(0,0,0,.55);opacity:0;transition:opacity .25s ease,transform .25s ease;'
         + 'transform:translateY(-6px);max-width:440px;' + GLASS + 'font-size:11.5px;');
-      card.innerHTML = '<div style="flex:0 0 auto">' + cursorSvg(18) + '</div>'
-        + '<div><div style="font-weight:700;color:#FF3B4E;margin-bottom:3px">agent viewed this page</div>'
-        + '<div style="color:#E6E9EF">' + escapeHtml(tabLabel()) + '</div>'
-        + '<div style="color:#8B93A5;margin-top:2px">' + clock() + '</div></div>';
+      var iconWrap = document.createElement('div');
+      iconWrap.setAttribute('style', 'flex:0 0 auto');
+      iconWrap.appendChild(buildCursorSvg(18));
+      var body = document.createElement('div');
+      var head = document.createElement('div');
+      head.setAttribute('style', 'font-weight:700;color:#FF3B4E;margin-bottom:3px');
+      head.textContent = 'agent viewed this page';
+      var who = document.createElement('div');
+      who.setAttribute('style', 'color:#E6E9EF');
+      who.textContent = tabLabel();
+      var when = document.createElement('div');
+      when.setAttribute('style', 'color:#8B93A5;margin-top:2px');
+      when.textContent = clock();
+      body.appendChild(head);
+      body.appendChild(who);
+      body.appendChild(when);
+      card.appendChild(iconWrap);
+      card.appendChild(body);
       document.body.appendChild(card);
       requestAnimationFrame(function () {
         card.style.opacity = '1';
@@ -147,14 +166,20 @@ export const EXECUTOR_SOURCE = `
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
-
-  function cursorSvg(size) {
-    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24">'
-      + '<path d="M4 2 L20 12 L12 13.5 L15.5 21 L13 22 L9.5 14.5 L4 19 Z" '
-      + 'fill="#FF3B4E" stroke="#ffffff" stroke-width="1.1"/></svg>';
+  /* Cursor SVG built via createElementNS — never innerHTML (Trusted Types). */
+  function buildCursorSvg(size) {
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    var path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', 'M4 2 L20 12 L12 13.5 L15.5 21 L13 22 L9.5 14.5 L4 19 Z');
+    path.setAttribute('fill', '#FF3B4E');
+    path.setAttribute('stroke', '#ffffff');
+    path.setAttribute('stroke-width', '1.1');
+    svg.appendChild(path);
+    return svg;
   }
 
   function cursorMove(x, y) {
@@ -212,8 +237,18 @@ export const EXECUTOR_SOURCE = `
         + 'box-shadow:0 8px 28px rgba(0,0,0,.55);pointer-events:none;max-width:400px;'
         + 'opacity:0;transform:translateY(8px);transition:opacity .25s ease,transform .25s ease;'
         + GLASS + 'font-size:11.5px;');
-      el.innerHTML = '<span class="rh-pulse"></span><div><div class="rh-t1"></div>'
-        + '<div class="rh-t2" style="color:#8B93A5;margin-top:2px"></div></div>';
+      var pulse = document.createElement('span');
+      pulse.setAttribute('style', 'width:8px;height:8px;border-radius:50%;background:#FF3B4E;flex:0 0 auto');
+      var body = document.createElement('div');
+      var t1 = document.createElement('div');
+      t1.className = 'rh-t1';
+      var t2 = document.createElement('div');
+      t2.className = 'rh-t2';
+      t2.setAttribute('style', 'color:#8B93A5;margin-top:2px');
+      body.appendChild(t1);
+      body.appendChild(t2);
+      el.appendChild(pulse);
+      el.appendChild(body);
       root.appendChild(el);
     }
     el.querySelector('.rh-t1').textContent = line1;
