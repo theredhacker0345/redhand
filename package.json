@@ -10,7 +10,10 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "overrides": {
+      "cross-spawn": "^7.1.1"
+    }
   },
   "scripts": {
     "build": "turbo run build",
