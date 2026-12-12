@@ -4,6 +4,7 @@
   "version": "0.3.2",
   "description": "Connects this browser to the local redhand MCP server (attach to running browser, zero relaunch).",
   "permissions": [
+    "alarms",
     "debugger",
     "storage",
     "tabs"

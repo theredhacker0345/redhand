@@ -134,6 +134,7 @@ async function hubUrl(): Promise<string | null> {
 }
 
 async function connectLoop(): Promise<void> {
+  if (ws !== null) return; // already connected or connecting
   const url = await hubUrl();
   if (url === null) return; // no token yet — storage.onChanged starts the loop
   const socket = new WebSocket(url);
@@ -195,3 +196,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 void connectLoop();
+
+/* MV3 service workers suspend after ~30s idle, which silently kills the
+ * reconnect loop: a suspended SW never dials the hub until the user happens
+ * to touch the popup. A periodic alarm wakes the worker at least once a
+ * minute so the bridge re-attaches to a live hub by itself — this is what
+ * makes the pairing survive long gaps between agent sessions. */
+chrome.alarms.create("hub-reconnect", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "hub-reconnect" && ws === null) void connectLoop();
+});
