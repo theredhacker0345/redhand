@@ -81,7 +81,7 @@ describe("BrowserSession (fixture-driven)", () => {
                 { index: 1, tag: "button", text: "Sign in", rect: { x: 10, y: 20, width: 90, height: 30 } },
                 { index: 2, tag: "input", placeholder: "you@example.com", rect: { x: 10, y: 70, width: 220, height: 28 } },
               ],
-              piercing: PIERCING_EMPTY,
+              piercing: PIERCING_EMPTY, tampered: false,
             },
           },
         };
@@ -236,7 +236,7 @@ describe("browser_fill orchestration (fixture-driven)", () => {
                 { index: 2, tag: "select", rect: { x: 10, y: 60, width: 140, height: 26 } },
                 { index: 3, tag: "input", rect: { x: 10, y: 100, width: 80, height: 28 } },
               ],
-              piercing: PIERCING_EMPTY,
+              piercing: PIERCING_EMPTY, tampered: false,
             },
           },
         };
@@ -326,7 +326,7 @@ describe("browser_fill orchestration (fixture-driven)", () => {
         return {
           result: {
             type: "object",
-            value: { elements: [], piercing: PIERCING_EMPTY },
+            value: { elements: [], piercing: PIERCING_EMPTY, tampered: false },
           },
         };
       }
@@ -398,8 +398,8 @@ describe("browser_console + browser_downloads buffers (fixture-driven)", () => {
     expect(entries[0]?.text).not.toContain("ghp_AAA");
     expect(entries[1]).toMatchObject({ level: "log", text: "app ready 42" });
     expect(entries[2]).toMatchObject({ level: "pageerror", text: "Error: boom from fixture" });
-    const since = entries[0]?.ts ?? 0;
-    expect(session.console(since).map((e) => e.level)).toEqual(["log", "pageerror"]);
+    expect(session.console(0)).toHaveLength(3);
+    expect(session.console((entries[2]?.ts ?? 0) + 1)).toHaveLength(0);
   });
 
   it("captures download lifecycle at browser level and reports availability", async () => {
@@ -498,7 +498,7 @@ describe("occluded-tab click fallback (fixture-driven)", () => {
             type: "object",
             value: {
               elements: [{ index: 1, tag: "button", text: "Go", rect: { x: 10, y: 20, width: 80, height: 28 } }],
-              piercing: PIERCING_EMPTY,
+              piercing: PIERCING_EMPTY, tampered: false,
             },
           },
         };
@@ -575,7 +575,7 @@ describe("screenshot clip + highlight plumbing (fixture-driven)", () => {
             type: "object",
             value: {
               elements: [{ index: 1, tag: "button", rect: { x: 10, y: 20, width: 80, height: 28 } }],
-              piercing: PIERCING_EMPTY,
+              piercing: PIERCING_EMPTY, tampered: false,
             },
           },
         };

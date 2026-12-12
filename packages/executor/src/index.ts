@@ -418,17 +418,22 @@ export const EXECUTOR_SOURCE = `
   }
 
   /* Composed viewport-space rect for a walk record (frame elements carry the
-     iframe's offset so coordinates are directly dispatchable at top level). */
+     iframe's offset so coordinates are directly dispatchable at top level).
+     Computed lazily once per record — a snapshot pass never mutates layout,
+     so the rect stays valid for pruning, viewport filtering and indexing. */
   function rectOf(rec) {
-    var r = rec.el.getBoundingClientRect();
-    return {
-      left: r.left + rec.ox,
-      top: r.top + rec.oy,
-      right: r.right + rec.ox,
-      bottom: r.bottom + rec.oy,
-      width: r.width,
-      height: r.height
-    };
+    if (rec.rect === undefined) {
+      var r = rec.el.getBoundingClientRect();
+      rec.rect = {
+        left: r.left + rec.ox,
+        top: r.top + rec.oy,
+        right: r.right + rec.ox,
+        bottom: r.bottom + rec.oy,
+        width: r.width,
+        height: r.height
+      };
+    }
+    return rec.rect;
   }
 
   function roundedRect(r) {
@@ -657,7 +662,10 @@ export const EXECUTOR_SOURCE = `
       index = index + 1;
     }
     nextFreshIndex = index;
-    return { elements: out, piercing: piercingReport() };
+    /* Visibility announcement rides on the snapshot call itself — one fewer
+       Runtime.evaluate round trip per snapshot (same self-gated behavior). */
+    announce('viewed');
+    return { elements: out, piercing: piercingReport(), tampered: tampered };
   }
 
   function piercingReport() {

@@ -505,9 +505,11 @@ export class BrowserSession {
     }
     this.reinstallBudget = 3;
     const elements = envelope.elements;
+    if (envelope.tampered) {
+      throw new RedhandError("TAMPERING", "Page locked or replaced the redhand executor API — snapshot cannot be trusted");
+    }
     const diff = diffSnapshots(this.lastSnapshot, elements);
     this.lastSnapshot = elements;
-    await this.announce("viewed");
     void this.broadcastToast(`viewing: ${this.primaryTitle}`).catch(() => undefined);
     const rendered = `${renderSnapshot(elements)}\n== PIERCING == ${renderPiercing(envelope.piercing)}`;
     return { elements, rendered, diff, piercing: envelope.piercing };

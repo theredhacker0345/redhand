@@ -42,7 +42,7 @@ class RoutingSocket implements SocketLike {
 const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
 const SNAPSHOT_VALUE = {
   elements: [{ index: 1, tag: "button", text: "Save", rect: { x: 5, y: 6, width: 70, height: 24 } }],
-  piercing: PIERCING_EMPTY,
+  piercing: PIERCING_EMPTY, tampered: false,
 };
 
 describe("index-layer over fixture CDP socket", () => {

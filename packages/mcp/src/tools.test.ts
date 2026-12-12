@@ -65,7 +65,7 @@ describe("tool handlers (fixture-driven session)", () => {
                 { index: 1, tag: "button", text: "Go", rect: { x: 10, y: 20, width: 80, height: 28 } },
                 { index: 2, tag: "select", rect: { x: 10, y: 60, width: 140, height: 26 } },
               ],
-              piercing: PIERCING_EMPTY,
+              piercing: PIERCING_EMPTY, tampered: false,
             },
           },
         };
@@ -174,7 +174,7 @@ describe("tool handlers (fixture-driven session)", () => {
             type: "object",
             value: {
               elements: [{ index: 1, tag: "input", rect: { x: 10, y: 20, width: 80, height: 28 } }],
-              piercing: PIERCING_EMPTY,
+              piercing: PIERCING_EMPTY, tampered: false,
             },
           },
         };

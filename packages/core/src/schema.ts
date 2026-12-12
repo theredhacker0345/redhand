@@ -76,10 +76,12 @@ export const piercingReportSchema = z.object({
 
 export type PiercingReport = z.infer<typeof piercingReportSchema>;
 
-/** Executor snapshot() envelope: elements plus the piercing report. */
+/** Executor snapshot() envelope: elements, the piercing report, and the
+ *  executor's own integrity flag (no extra round trip to check tampering). */
 export const snapshotEnvelopeSchema = z.object({
   elements: snapshotSchema,
   piercing: piercingReportSchema,
+  tampered: z.boolean(),
 });
 
 export type SnapshotEnvelope = z.infer<typeof snapshotEnvelopeSchema>;
