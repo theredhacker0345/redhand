@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "redhand-bridge",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Connects this browser to the local redhand MCP server (attach to running browser, zero relaunch).",
   "permissions": [
     "debugger",
