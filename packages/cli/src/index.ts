@@ -19,7 +19,12 @@ Usage:
   redhand version                Print version
 
 Environment:
-  REDHAND_CDP_PORT               CDP port override (default 9222)`;
+  REDHAND_CDP_PORT               CDP port override (default 9222)
+  REDHAND_CDP_HOST               CDP host override (default 127.0.0.1; some
+                                 Windows browsers bind the debug port to a
+                                 LAN interface instead)
+  REDHAND_MODE                   "cdp" skips the bridge hub for direct
+                                 debug-port attach`;
 
 const SETUP_STEPS = `redhand setup — one-time setup
 

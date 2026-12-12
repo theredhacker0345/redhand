@@ -50,7 +50,8 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
   const getSession = async (): Promise<BrowserSession> => {
     if (state.session !== null) return state.session;
     if (mode === "cdp") {
-      state.session = await BrowserSession.connect({ port: cdpPort });
+      const cdpHost = process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1";
+      state.session = await BrowserSession.connect({ port: cdpPort, host: cdpHost });
     } else {
       // Bridge mode: wait for the extension peer, then attach through the hub.
       const deadline = Date.now() + 120_000;

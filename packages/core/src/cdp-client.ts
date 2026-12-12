@@ -84,14 +84,16 @@ export class CdpClient {
   /**
    * Discover a browser's WebSocket endpoint from its CDP HTTP server.
    * @param port remote debugging port (default 9222).
+   * @param host host the CDP HTTP server bound (default 127.0.0.1; some
+   *   Windows builds bind a LAN interface instead, so the host is configurable).
    * @returns the validated /json/version payload.
    */
-  static async discover(port = 9222): Promise<{ wsUrl: string; version: z.infer<typeof browserVersionSchema> }> {
+  static async discover(port = 9222, host = "127.0.0.1"): Promise<{ wsUrl: string; version: z.infer<typeof browserVersionSchema> }> {
     let response: Response;
     try {
-      response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
+      response = await fetch(`http://${host}:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
     } catch (err) {
-      throw new RedhandError("DISCOVER_FAILED", `No CDP endpoint reachable on port ${port}`, err);
+      throw new RedhandError("DISCOVER_FAILED", `No CDP endpoint reachable on ${host}:${port}`, err);
     }
     if (!response.ok) {
       throw new RedhandError("DISCOVER_FAILED", `CDP discovery returned HTTP ${response.status}`, { status: response.status });

@@ -144,6 +144,20 @@ describe("CdpClient.discover", () => {
     await expect(CdpClient.discover(1)).rejects.toMatchObject({ code: "DISCOVER_FAILED" });
     vi.unstubAllGlobals();
   });
+
+  it("honors a custom host (some Windows browsers bind the debug port to a LAN interface)", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ webSocketDebuggerUrl: "ws://192.168.8.44:9222/devtools/browser/abc" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { wsUrl } = await CdpClient.discover(9222, "192.168.8.44");
+    expect(wsUrl).toBe("ws://192.168.8.44:9222/devtools/browser/abc");
+    const calledUrl = fetchMock.mock.calls[0]?.[0];
+    expect(calledUrl).toBe("http://192.168.8.44:9222/json/version");
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("adaptWsSocket", () => {

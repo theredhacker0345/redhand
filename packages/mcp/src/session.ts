@@ -159,8 +159,8 @@ export class BrowserSession {
   }
 
   /** Discover the local CDP endpoint, connect, and attach to the first page target. */
-  static async connect(opts: { port?: number; wsUrl?: string } = {}): Promise<BrowserSession> {
-    const wsUrl = opts.wsUrl ?? (await CdpClient.discover(opts.port ?? 9222)).wsUrl;
+  static async connect(opts: { port?: number; host?: string; wsUrl?: string } = {}): Promise<BrowserSession> {
+    const wsUrl = opts.wsUrl ?? (await CdpClient.discover(opts.port ?? 9222, opts.host ?? "127.0.0.1")).wsUrl;
     const cdp = await CdpClient.connect(wsUrl);
     const session = new BrowserSession(cdp);
     const targets = await session.tabs();
