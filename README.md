@@ -18,7 +18,7 @@
 
 
 
-https://github.com/user-attachments/assets/6040019a-e1c3-49c6-8fa0-a0c3a1f60a0f
+![redhand in action](docs/redhand-promo.mp4)
 
 
 
