@@ -353,6 +353,17 @@ describe("executor piercing — shadow DOM", () => {
     host.remove();
     expect(api().liveRect(1).rect).toBeNull();
   });
+
+  it("liveRect returns null when an indexed element collapses in either dimension after the snapshot", () => {
+    setupWindow(`<button data-x="5" data-y="5" data-w="80" data-h="24">target</button>`);
+    api().snapshot();
+    const el = document.querySelector("button") as HTMLElement;
+    el.dataset["w"] = "0";
+    expect(api().liveRect(1).rect).toBeNull();
+    el.dataset["w"] = "80";
+    el.dataset["h"] = "0";
+    expect(api().liveRect(1).rect).toBeNull();
+  });
 });
 
 describe("executor piercing — same-origin iframes", () => {

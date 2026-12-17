@@ -708,7 +708,7 @@ export const EXECUTOR_SOURCE = `
        clicking the top-left corner. */
     if (el.isConnected === false) { return { rect: null }; }
     var r = el.getBoundingClientRect();
-    if (r.width <= 0 && r.height <= 0) { return { rect: null }; }
+    if (r.width <= 0 || r.height <= 0) { return { rect: null }; }
     var off = offsets[i] || { x: 0, y: 0 };
     return { rect: {
       x: Math.round((r.left + off.x) * 100) / 100,
