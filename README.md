@@ -18,7 +18,9 @@
 
 
 
-![redhand in action](docs/redhand-promo.mp4)
+![redhand in action](docs/redhand-promo.gif)
+
+*Watch the full-quality promo video: [docs/redhand-promo.mp4](docs/redhand-promo.mp4) — GitHub renders video players only for uploaded clips, so the animated cut lives here as a GIF.*
 
 
 
