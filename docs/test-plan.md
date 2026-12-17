@@ -109,7 +109,7 @@ export default defineConfig({
 | key press → mapped virtual key codes | unit (RoutingSocket fixtures) | Input.dispatchKeyEvent mapping | no |
 | screenshot base64 | unit (RoutingSocket fixtures) | capture + zod envelope | no |
 | unknown key → typed VALIDATION | unit (RoutingSocket fixtures) | error discipline | no |
-| every tool handler yields content | unit (fixture session) | all 13 tools execute | no |
+| every tool handler yields content | unit (fixture session) | all 20 tools execute | no |
 | vanished index → typed NOT_ATTACHED | unit (fixture session) | stale-index failure path | no |
 | real Brave: click + type + network on a live tab | integration (`// @integration`) | full operator loop | yes (RUN_INTEGRATION=1) |
 
