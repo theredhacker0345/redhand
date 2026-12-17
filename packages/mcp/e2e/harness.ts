@@ -168,6 +168,11 @@ export async function launchBrowser(): Promise<BrowserHandle> {
     );
   }
   const session = await BrowserSession.connect({ port, host: workingHost });
+  /* Attach the about:blank tab BEFORE any navigation — probeLoopback (and
+     every test) assumes an attached tab. Without this the harness failed
+     with 'No tab attached' on both loopback forms and looked like an
+     environment block. */
+  await session.ensureAttached();
   return {
     session,
     port,
