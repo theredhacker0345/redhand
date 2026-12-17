@@ -276,13 +276,18 @@ export class BrowserSession {
     return new BrowserSession(cdp);
   }
 
-  /** Attach to the first page tab if nothing is attached yet. */
+  /** Attach to a page tab if nothing is attached yet. Prefers the tab the
+   *  user is actively looking at (the bridge reports focus), so a first
+   *  snapshot operates on what the user sees — never silently on whichever
+   *  tab happens to be first in the strip. Over CDP there is no focus
+   *  signal, so the first page tab remains the fallback. */
   async ensureAttached(): Promise<void> {
     if (this.sessionId !== null) return;
     const targets = await this.tabs();
-    const first = targets.find((t) => t.type === "page");
-    if (first) {
-      await this.attachToTab(first.targetId);
+    const active = targets.find((t) => t.type === "page" && t.active === true);
+    const chosen = active ?? targets.find((t) => t.type === "page");
+    if (chosen) {
+      await this.attachToTab(chosen.targetId);
     }
   }
 

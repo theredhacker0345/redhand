@@ -106,6 +106,7 @@ function tabsToTargetInfos(tabs: BridgeHubTab[]): Array<{
   title?: string;
   url?: string;
   attached?: boolean;
+  active?: boolean;
 }> {
   return tabs.map((t) => ({
     targetId: t.targetId,
@@ -113,6 +114,7 @@ function tabsToTargetInfos(tabs: BridgeHubTab[]): Array<{
     title: t.title || undefined,
     url: t.url || undefined,
     attached: false,
+    active: t.active === true ? true : undefined,
   }));
 }
 

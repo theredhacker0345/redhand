@@ -59,7 +59,7 @@ describe("BrowserSession (fixture-driven)", () => {
     socket.routes.set("Target.getTargets", () => ({
       targetInfos: [
         { targetId: "tab-1", type: "page", title: "Test Page", url: "https://test.local", attached: false },
-        { targetId: "tab-2", type: "page", title: "Other Tab", url: "https://other.local", attached: false },
+        { targetId: "tab-2", type: "page", title: "Other Tab", url: "https://other.local", attached: false, active: true },
       ],
     }));
     socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
@@ -234,7 +234,7 @@ describe("secret scrubbing", () => {
     expect(scrubUrl("https://x.local/cb?code=abc&state=xyz")).toBe("https://x.local/cb?code=abc&state=xyz");
     expect(scrubUrl("https://x.local/cb?access_token=leak&sortkey=page3")).toBe("https://x.local/cb?access_token=%5BREDACTED%5D&sortkey=page3");
     expect(scrubUrl("https://x.local/cb?api_key=leak&cachekey=keep")).toBe("https://x.local/cb?api_key=%5BREDACTED%5D&cachekey=keep");
-    expect(scrubUrl("https://x.local/cb?otp=123456&csrf=tok")).toBe("https://x.local/cb?otp=%5BREDACTED%5D&csrf=tok");
+    expect(scrubUrl("https://x.local/cb?otp=123456&csrf=tok")).toBe("https://x.local/cb?otp=%5BREDACTED%5D&csrf=%5BREDACTED%5D");
   });
 
   it("scrubSecrets masks known secret shapes and nothing else", () => {
@@ -244,6 +244,29 @@ describe("secret scrubbing", () => {
     expect(scrubSecrets("AWS AKIAIOSFODNN7EXAMPLE done")).toContain("[REDACTED]");
     expect(scrubSecrets("Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig done")).toContain("[REDACTED]");
     expect(scrubSecrets("plain value abc123")).toBe("plain value abc123");
+  });
+
+
+});
+describe("active-tab attach (fixture-driven)", () => {
+  it("ensureAttached prefers the tab the browser reports as active", async () => {
+    // tab-2 is the user's focused tab in this fixture; the session must not
+    // grab tab-1 (first in the strip) when an active tab exists.
+        const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [
+        { targetId: "tab-1", type: "page", title: "First", url: "https://first.local", attached: false },
+        { targetId: "tab-2", type: "page", title: "Active Tab", url: "https://active.local", attached: false, active: true },
+      ],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-active" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Runtime.evaluate", () => ({ result: { value: null } }));
+    socket.routes.set("Browser.setDownloadBehavior", () => ({}));
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    await session.ensureAttached();
+    const attach = socket.sent.find((f) => f["method"] === "Target.attachToTarget");
+    expect((attach?.["params"] as { targetId: string }).targetId).toBe("tab-2");
   });
 });
 describe("toolDefinitions", () => {

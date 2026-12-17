@@ -25,6 +25,9 @@ export const targetInfoSchema = z.object({
   title: z.string().transform((s) => s.slice(0, 200)).optional(),
   url: z.string().transform((s) => s.slice(0, 500)).optional(),
   attached: z.boolean().optional(),
+  /** True when the browser reports this page as the user's focused tab
+   *  (bridge tabs only — the CDP /json/list has no focus signal). */
+  active: z.boolean().optional(),
 });
 
 export type TargetInfo = z.infer<typeof targetInfoSchema>;
