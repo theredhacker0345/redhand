@@ -26,7 +26,6 @@ Per-package scripts live in each `packages/*/package.json` and are invoked via t
 | `packages/mcp/` | MCP server (`redhand-mcp`): `BrowserSession` wiring + tool definitions (snapshot/click/type/press/scroll/select/hover/evaluate/screenshot/network/tabs) |
 | `packages/cli/` | `redhand` binary: setup wizard, attach inspector, serve launcher |
 | `bridge/` | MV3 Chrome extension (`redhand-bridge`): `chrome.debugger` → WebSocket loopback relay |
-| `bench/` | OperatorBench: deterministic browser-operator exam scored on server truth; runnable against any MCP server via an adapter |
 | `docs/` | architecture.md, comparison.md, security.md, build-order.md, test-plan.md |
 | `examples/` | Runnable agent sessions (snapshot-click, form-fill, bounty-recon) |
 
@@ -48,7 +47,6 @@ Per-package scripts live in each `packages/*/package.json` and are invoked via t
 - `mcp` → may import `core`, `humanize`. Must NOT import `cli`.
 - `cli` → may import `mcp`, `core`. Must NOT import `bridge`.
 - `bridge` → imports NOTHING from `packages/*` (ships as a browser extension).
-- `bench` → imports `@modelcontextprotocol/sdk` (dev-only) and NOTHING from `packages/*` — it speaks MCP over stdio like any client, so clones can be scored without importing redhand internals.
 
 ## Test conventions
 

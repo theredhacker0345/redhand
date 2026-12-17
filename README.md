@@ -242,13 +242,11 @@ Full receipts: [`docs/comparison.md`](docs/comparison.md).
 
 ## Performance
 
-**OperatorBench — the fixed exam.** `bench/` holds a deterministic operator
-benchmark: 18 tasks (forms, validation recovery, shadow DOM, cross-origin
-frames, uploads, hover menus, pagination, tab handoff, stale-index decoys),
-every one verified against **server truth** with per-run nonces, scored on
-success, tool round-trips and wall time. Any MCP browser server can be
-adaptered onto the same exam — the scorecard, not the marketing, decides who
-is better. See [bench/README.md](bench/README.md).
+**Scored on OperatorBench** — the fixed exam for browser-operating tools,
+living in its own repo on purpose: [operatorbench](https://github.com/theredhacker0345/operatorbench)
+— 18 server-truth-verified tasks with per-run nonces, an open adapter
+contract, and a public results directory. redhand takes the same exam as
+everyone else.
 
 ## Performance
 
@@ -285,7 +283,6 @@ redhand/
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
 │   ├── mcp/           # MCP server (stdio + streamable HTTP) — 20 tools
 │   └── cli/           # setup wizard, attach, serve
-├── bench/             # OperatorBench — the fixed exam, scored on server truth
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load
 ├── docs/              # architecture · comparison · security · benchmarks · build-order · test-plan
