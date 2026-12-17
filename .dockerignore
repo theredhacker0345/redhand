@@ -6,3 +6,7 @@ coverage
 *.log
 *.tsbuildinfo
 poc
+# shipped images/videos stay out of the image — they are repo docs, not runtime
+docs/redhand-promo.mp4
+docs/redhand-demo.gif
+examples/dogfood

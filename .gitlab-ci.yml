@@ -1,8 +1,11 @@
 # GitLab CI — mirrors .github/workflows/ci.yml for GitLab-hosted remotes.
-# Runs the same gate chain: lint → typecheck → build → test → audit.
+# Runs the same gate chain: lint → typecheck → build → test → audit,
+# plus the real-CDP integration harness. Keep in sync with ci.yml manually
+# (single source of truth is the GitHub workflow).
 
 stages:
   - verify
+  - integration
 
 variables:
   GIT_STRATEGY: clone
@@ -26,5 +29,21 @@ verify:
         - pnpm-lock.yaml
     paths:
       - .pnpm-store/
-  rules:
-    - if: $CI_COMMIT_BRANCH
+
+integration:
+  stage: integration
+  image: node:22
+  before_script:
+    - corepack enable 2>/dev/null || npm i -g pnpm@12
+  script:
+    - pnpm install --frozen-lockfile
+    - pnpm build
+    - npx -y @puppeteer/browsers install chrome@stable --path "$HOME/.cache/redhand-browsers"
+    - export REDHAND_CHROME_PATH=$(find "$HOME/.cache/redhand-browsers" -name chrome -type f | head -1)
+    - RUN_INTEGRATION=1 pnpm --filter redhand-mcp run test:e2e
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store/
