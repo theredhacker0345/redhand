@@ -1178,7 +1178,7 @@ export const EXECUTOR_SOURCE = `
      the property non-configurable trips the tampered flag — the driver
      surfaces it instead of silently operating on forged data. */
   var API = {
-    version: '0.3.0',
+    version: '4.0.0',
     snapshot: snapshot,
     element: element,
     liveRect: liveRect,
