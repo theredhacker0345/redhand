@@ -30,6 +30,11 @@ jobs:
           bun build packages/cli/src/redhand.ts --compile --target=bun-windows-x64 --outfile redhand-windows-x64.exe
           bun build packages/cli/src/redhand.ts --compile --target=bun-linux-x64 --outfile redhand-linux-x64
           bun build packages/cli/src/redhand.ts --compile --target=bun-darwin-arm64 --outfile redhand-macos-arm64
+      - name: Package the bridge extension
+        run: |
+          pnpm --filter redhand-bridge run build
+          cd bridge
+          zip -r "../redhand-bridge-${GITHUB_REF_NAME#v}.zip" manifest.json popup.html dist icons
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
@@ -37,6 +42,7 @@ jobs:
             redhand-windows-x64.exe
             redhand-linux-x64
             redhand-macos-arm64
+            redhand-bridge-*.zip
           body: |
             redhand ${{ github.ref_name }}
 

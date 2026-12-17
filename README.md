@@ -168,7 +168,7 @@ redhand setup
 ### Bridge setup (attach to your already-running browser)
 
 1. Run `npx redhand-mcp` — it prints the hub URL and a **pairing token** (on separate lines — the token never appears inside any URL).
-2. Load the bridge once: `chrome://extensions` → Developer mode → **Load unpacked** → `bridge/` from this repo (packaged with the npm release).
+2. Load the bridge once: `chrome://extensions` → Developer mode → **Load unpacked** → the `bridge/` folder from this repo — or the `redhand-bridge-<version>.zip` from the [GitHub release](https://github.com/theredhacker0345/redhand/releases/latest), unpacked anywhere. (The npm package ships the server only; the extension is a browser install, deliberately done by you — see Security notes.)
 3. Click the redhand-bridge icon, paste the pairing token (and, if your network blocks loopback WebSockets — VPN kill-switches do — set the **Hub host** to the machine's LAN IP and the **Hub port** if you changed `REDHAND_BRIDGE_PORT`), **Save & connect**.
 4. Done — the extension relays `chrome.debugger` to redhand over the hub. Your browser stays running; no debug-port relaunch, ever. After the first save the bridge maintains itself: a one-minute alarm wakes the extension worker and re-attaches it, so an idle gap never costs you a re-pairing.
 
