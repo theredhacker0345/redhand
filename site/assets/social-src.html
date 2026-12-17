@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1200px;height:630px;overflow:hidden}
+body{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;background:#0A0C12;color:#F5F6F8;position:relative}
+.glow{position:absolute;border-radius:50%;filter:blur(90px);pointer-events:none}
+.g1{width:560px;height:560px;background:rgba(229,72,77,.16);top:-260px;left:-180px}
+.g2{width:620px;height:620px;background:rgba(112,88,255,.10);bottom:-300px;right:-200px}
+.grid-bg{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px);background-size:60px 60px;mask-image:radial-gradient(ellipse at 50% 40%,#000 30%,transparent 75%);-webkit-mask-image:radial-gradient(ellipse at 50% 40%,#000 30%,transparent 75%)}
+.brand{position:absolute;top:44px;left:64px;display:flex;align-items:center;gap:14px}
+.brand img{width:44px;height:44px;border-radius:12px}
+.brand span{font-family:Consolas,ui-monospace,monospace;font-size:22px;font-weight:700;letter-spacing:.04em}
+.chip{position:absolute;top:44px;right:64px;font-family:Consolas,monospace;font-size:15px;color:#6E7378;border:1px solid rgba(255,255,255,.12);padding:8px 16px;border-radius:100px}
+h1{position:absolute;top:138px;left:64px;font-size:84px;line-height:1.04;letter-spacing:-.045em;font-weight:700}
+h1 .r{color:#E5484D}
+.sub{position:absolute;top:378px;left:64px;color:#8B93A5;font-size:23px;max-width:600px;line-height:1.5}
+.term{position:absolute;right:64px;bottom:96px;width:470px;background:#0D0F15;border:1px solid rgba(255,255,255,.09);border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.55);padding:18px 22px 22px;font-family:Consolas,ui-monospace,monospace;font-size:14px;line-height:2.0;color:#C9D0DA}
+.term .bar{display:flex;gap:6px;margin-bottom:10px}
+.term .bar i{width:9px;height:9px;border-radius:50%;background:#242832}
+.term .bar i:first-child{background:#E5484D}
+.c-dim{color:#5F6875}.c-red{color:#FF6B72}.c-ok{color:#5BD08B}
+.badge{position:absolute;left:64px;bottom:96px;display:inline-flex;align-items:center;gap:12px;background:rgba(229,72,77,.08);border:1px solid rgba(229,72,77,.35);border-radius:100px;padding:12px 22px;font-family:Consolas,monospace;font-size:20px;color:#F5F6F8}
+.badge b{color:#E5484D;font-weight:700}
+.rule{position:absolute;left:0;right:0;bottom:0;height:5px;background:#E5484D}
+</style></head>
+<body>
+<div class="glow g1"></div><div class="glow g2"></div><div class="grid-bg"></div>
+<div class="brand"><img src="icon.png" alt=""><span>redhand</span></div>
+<div class="chip">v4.0.2 · zero telemetry</div>
+<h1>Turn your agent into<br><span class="r">an operator.</span></h1>
+<div class="sub">Element-index control over the browser you already use — your sessions, your fingerprint, humanized input.</div>
+<div class="term">
+  <div class="bar"><i></i><i></i><i></i></div>
+  <div><span class="c-dim">$</span> browser_snapshot()</div>
+  <div><span class="c-dim">→</span> 3 &lt;input type="password"&gt; <span class="c-red">[REDACTED]</span></div>
+  <div><span class="c-dim">══ pierced: 2 shadow roots · 570 elements · </span><span class="c-ok">32 ms</span></div>
+</div>
+<div class="badge"><b>$</b> npx redhand-mcp</div>
+<div class="rule"></div>
+</body></html>
