@@ -7,7 +7,7 @@
  * context via Runtime.evaluate or Page.addScriptToEvaluateOnNewDocument.
  */
 
-export const EXECUTOR_VERSION = "0.3.0";
+export const EXECUTOR_VERSION = "4.0.0";
 
 export const EXECUTOR_SOURCE = `
 (function () {

@@ -6,13 +6,13 @@
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
 
 ![ci](https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg)
-![release](https://img.shields.io/badge/release-v0.3.3-FF3B4E)
+![release](https://img.shields.io/badge/release-v4.0.0-FF3B4E)
 ![npm](https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm)
 ![npm downloads](https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads)
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v0.3.3 — the bridge maintains itself (alarm-driven reconnect, stale-debugger cleanup, tab tools that never grab your tab), and the hub binds where your network actually allows (VPN kill-switch safe).**
+**Status: v4.0.0 — the security release. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL or a log line), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -241,6 +241,25 @@ redhand/
 - While attached, the controlling agent can read the attached tab's DOM — same trust level as handing the agent the page yourself. Attach deliberately.
 
 ---
+
+## What's new in v4.0.0
+
+The hardening release — every fix below shipped with its own tests.
+
+- **Pairing is now challenge-response.** The hub sends a per-connection nonce; the extension and the agent answer `HMAC-SHA256(nonce, token)`, verified timing-safe. The pairing token **never appears in any URL or log line** — a captured stderr log or shell history line proves nothing. Wrong or missing answers close with 4401; an unanswered handshake times out. The extension computes the HMAC with WebCrypto; the agent rides a new generic `CdpClient` connection prelude (buffered frames replay after the handshake; `connect()` resolves only once it settles).
+- **The pairing token is generated from `crypto.randomBytes`**, not `Math.random`.
+- **Extension hardening:** the hub port is configurable in the popup (matches `REDHAND_BRIDGE_PORT` instead of being hardcoded to 9223), and a saved host/port change reconnects immediately.
+- **First attach targets the ACTIVE tab.** The bridge reports which tab is focused; `ensureAttached()` prefers it instead of grabbing whichever tab is first in the strip.
+- **Screenshots mask secret-shaped rendered text** — copy chips, code blocks and custom credential displays — not just input/textarea values. Field detection and text-channel scrubbing now share one `secretShaped()` heuristic.
+- **Secret scrubbing tuned:** boundary-anchored param matching (innocent `sortkey`/`cachekey` survive, `api_key`/`token`/`csrf`/`otp` don't), plus Anthropic `sk-ant-`, Stripe live keys and Google `ya29.` token shapes.
+- **`navigate` waits on `Page.loadEventFired`** (subscribed before the navigate so the event can't be missed) instead of a fixed 1.2s sleep.
+- **`browser_await` keeps its own reinstall allowance** — a navigation-heavy wait can no longer leave the snapshot path one strike from a false `TAMPERING`.
+- **Toast strings travel as a JSON payload** instead of quote-stripped string interpolation — a tab title ending in a backslash can't break the script.
+- **`liveRect` rejects zero-size rects in either dimension**, consistent with the candidate filter.
+- **Real entry points replace argv sniffing:** `redhand-mcp` ships `dist/bin.js` (executable) beside `dist/index.js` (library, zero side effects); the CLI ships `dist/redhand.js` the same way. Importing the library can never start a server.
+- **PowerShell shortcut creation** uses `-EncodedCommand` with proper `'`-escaping and refuses a browser path that doesn't exist.
+- **Launcher-mode warning** — README, `docs/security.md` and `redhand setup` state plainly that `--remote-debugging-port` is an unauthenticated local surface; the bridge exists to avoid it.
+- **Hygiene:** `docs/comparison.md` re-verified against shipped v4.0.0; the Glama.ai dogfood sessions moved to `examples/dogfood/`; the GitLab CI mirror runs the full chain including the real-CDP integration job; the Dockerfile is multi-stage, `--prod`-deployed and non-root.
 
 ## What's new in v0.3.0
 
