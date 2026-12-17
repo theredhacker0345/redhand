@@ -117,8 +117,11 @@ export async function launchBrowser(): Promise<BrowserHandle> {
     "--disable-extensions",
     "--window-size=1280,900",
     // Fixture pages are plain http:// loopback — keep Brave/Chromium from
-    // upgrading them to https:// (which fails with no TLS server present).
-    "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstModeV2",
+    // upgrading them to https:// (which fails with no TLS server present),
+    // and keep Chrome 142+ Local Network Access checks from blocking
+    // headless navigation to the loopback fixture server (nobody can answer
+    // a permission prompt in headless — this is why CI e2e failed).
+    "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstModeV2,LocalNetworkAccessChecks",
     "about:blank",
   ];
   if (process.platform === "linux") {
