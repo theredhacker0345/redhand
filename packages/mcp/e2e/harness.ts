@@ -311,6 +311,7 @@ export async function probeLoopback(session: BrowserSession): Promise<string> {
     { host: "::1", origin: (p) => `http://[::1]:${p}/` },
     { host: "127.0.0.1", origin: (p) => `http://127.0.0.1:${p}/` },
   ];
+  const notes: string[] = [];
   for (const form of forms) {
     const probe = createServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "text/plain" });
@@ -327,11 +328,14 @@ export async function probeLoopback(session: BrowserSession): Promise<string> {
       if (String(body).includes("redhand-loopback-probe")) {
         return form.host;
       }
-    } catch {
-      // try the next form
+      notes.push(`${form.host}: navigated, body=${JSON.stringify(String(body).slice(0, 40))}, url=${await session.evaluate("location.href")}`);
+    } catch (err) {
+      notes.push(`${form.host}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       await new Promise<void>((resolve) => probe.close(() => resolve()));
     }
   }
-  throw new Error("browser cannot load any loopback address form (::1, 127.0.0.1) — integration harness cannot serve fixtures");
+  throw new Error(
+    `browser cannot load any loopback address form (::1, 127.0.0.1) — integration harness cannot serve fixtures\n  ${notes.join("\n  ")}`,
+  );
 }
