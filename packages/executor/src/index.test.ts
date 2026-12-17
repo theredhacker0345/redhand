@@ -58,6 +58,8 @@ interface ExecutorApi {
   domClick: (i: number) => { ok: boolean; defaultPrevented?: boolean; error?: string };
   highlight: (i: number) => { done: boolean; rect?: Record<string, number> };
   unhighlight: () => { done: boolean };
+  maskSecrets: () => { masked: number };
+  unmask: () => { done: boolean };
 }
 
 function api(): ExecutorApi {
@@ -363,6 +365,31 @@ describe("executor piercing — shadow DOM", () => {
     el.dataset["w"] = "80";
     el.dataset["h"] = "0";
     expect(api().liveRect(1).rect).toBeNull();
+  });
+});
+
+
+describe("executor screenshot masking — page-rendered secrets", () => {
+  it("masks secret-shaped rendered text (copy chip) alongside credential fields", () => {
+    setupWindow(
+      `<button data-x="10" data-y="10" data-w="200" data-h="40">ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890</button>
+       <button data-x="10" data-y="60" data-w="120" data-h="30">Copy settings</button>`,
+    );
+    const result = api().maskSecrets();
+    expect((result as Record<string, unknown>)["masked"]).toBeGreaterThanOrEqual(1);
+    const masks = document.querySelectorAll(".redhand-secret-mask");
+    expect(masks.length).toBeGreaterThanOrEqual(1);
+    // the masked rect covers the token chip, not the innocent button
+    const style = String((masks[0] as HTMLElement).getAttribute("style"));
+    expect(style).toContain("top:10px");
+    api().unmask();
+    expect(document.querySelectorAll(".redhand-secret-mask").length).toBe(0);
+  });
+
+  it("does not mask innocent rendered text", () => {
+    setupWindow(`<button data-w="200" data-h="30">Deploy to production</button>`);
+    const result = api().maskSecrets();
+    expect((result as Record<string, unknown>)["masked"]).toBe(0);
   });
 });
 

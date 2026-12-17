@@ -275,10 +275,33 @@ export const EXECUTOR_SOURCE = `
 
   /* Screenshot masking: opaque covers over every visible credential field's
      rect so Page.captureScreenshot never ships secret values as pixels.
-     Covers INPUT/TEXTAREA value rendering (including reveal-toggles); text
-     rendered by the page itself is shape-scrubbed in text channels only —
-     documented residual gap. */
+     Covers INPUT/TEXTAREA value rendering (including reveal-toggles) AND
+     secret-shaped page-rendered text (copy chips, custom credential
+     displays, code blocks) — the residual gap where text channels scrubbed
+     the value but pixels still carried it. */
   var MASK_CLASS = 'redhand-secret-mask';
+
+  /* Secret-shaped content: PEM blocks, token/provider shapes, or a long
+     opaque dense blob. Shared by field detection and rendered-text masking. */
+  function secretShaped(v) {
+    if (!v) { return false; }
+    if (PEM_PATTERN.test(v)) { return true; }
+    if (TOKEN_SHAPE.test(v)) { return true; }
+    var dense = v.replace(/\\s+/g, '');
+    if (dense.length > 60 && /^[A-Za-z0-9_+=\\/.:@-]+$/.test(dense)) { return true; }
+    if (v.length > 120 && !/\\s/.test(v)) { return true; }
+    return false;
+  }
+
+  /* The element's own text nodes — not inherited text from descendants. */
+  function ownText(el) {
+    var text = '';
+    var kids = el.childNodes;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].nodeType === 3) { text += String(kids[i].nodeValue || ''); }
+    }
+    return text;
+  }
 
   function maskSecrets() {
     var fields = document.querySelectorAll('input,textarea');
@@ -287,16 +310,39 @@ export const EXECUTOR_SOURCE = `
       var el = fields[i];
       if (!isSensitiveField(el)) { continue; }
       if (!isVisible(el)) { continue; }
-      var r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) { continue; }
-      var m = document.createElement('div');
-      m.className = MASK_CLASS;
-      m.setAttribute('style', 'position:fixed;z-index:2147483645;pointer-events:none;background:#111827;'
-        + 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px');
-      document.body.appendChild(m);
-      added = added + 1;
+      added = added + drawMask(el);
+    }
+    /* Secret-shaped RENDERED text: copy chips, code blocks, custom
+       credential displays. Bounded walk over likely carriers; elements
+       nested inside an already-masked one are skipped. */
+    var carriers = document.querySelectorAll('button, code, pre, span, [contenteditable]');
+    var cap = carriers.length > 2000 ? 2000 : carriers.length;
+    for (var j = 0; j < cap; j++) {
+      var carrier = carriers[j];
+      if (!isVisible(carrier)) { continue; }
+      var parent = carrier.parentNode;
+      var alreadyMasked = false;
+      while (parent && parent !== document.body) {
+        if (parent.className && String(parent.className).indexOf(MASK_CLASS) !== -1) { alreadyMasked = true; break; }
+        parent = parent.parentNode;
+      }
+      if (alreadyMasked) { continue; }
+      var own = ownText(carrier);
+      if (!own || !secretShaped(own)) { continue; }
+      added = added + drawMask(carrier);
     }
     return { masked: added };
+  }
+
+  function drawMask(el) {
+    var r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) { return 0; }
+    var m = document.createElement('div');
+    m.className = MASK_CLASS;
+    m.setAttribute('style', 'position:fixed;z-index:2147483645;pointer-events:none;background:#111827;'
+      + 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px');
+    document.body.appendChild(m);
+    return 1;
   }
 
   function unmask() {
@@ -580,11 +626,7 @@ export const EXECUTOR_SOURCE = `
     if (SENSITIVE_HINTS.test(hay)) { return true; }
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable) {
       var v = el.isContentEditable ? String(el.textContent || '') : String(el.value || '');
-      if (PEM_PATTERN.test(v)) { return true; }
-      if (TOKEN_SHAPE.test(v)) { return true; }
-      var dense = v.replace(/\\s+/g, '');
-      if (dense.length > 60 && /^[A-Za-z0-9_+=\\/.:@-]+$/.test(dense)) { return true; }
-      if (v.length > 120 && !/\\s/.test(v)) { return true; }
+      if (secretShaped(v)) { return true; }
     }
     return false;
   }
@@ -602,9 +644,7 @@ export const EXECUTOR_SOURCE = `
     text = text.replace(/\\s+/g, ' ').trim();
     /* Non-input widgets can carry secrets too (contenteditable pseudo-fields,
        role=textbox, copy chips, labelled divs) — scrub before truncation. */
-    if (PEM_PATTERN.test(text) || TOKEN_SHAPE.test(text)) { return REDACTED; }
-    var dense = text.replace(/\\s+/g, '');
-    if (dense.length > 60 && /^[A-Za-z0-9_+=\\/.:@-]+$/.test(dense)) { return REDACTED; }
+    if (secretShaped(text)) { return REDACTED; }
     if (text.length > TEXT_LIMIT) { text = text.slice(0, TEXT_LIMIT) + '...'; }
     return text;
   }
