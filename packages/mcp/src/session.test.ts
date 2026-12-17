@@ -162,7 +162,7 @@ describe("BrowserSession (fixture-driven)", () => {
   });
 
   it("navigate + createTab wire through CDP and re-install the executor", async () => {
-    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket), { loadEventTimeoutMs: 50 });
     await session.attachToTab("tab-1");
     await session.navigate("https://test.local/page2");
     const navFrames = socket.sent.filter((f) => f["method"] === "Page.navigate");
@@ -172,6 +172,21 @@ describe("BrowserSession (fixture-driven)", () => {
     expect(tab.targetId).toBe("tab-3");
     const createFrames = socket.sent.filter((f) => f["method"] === "Target.createTarget");
     expect((createFrames[0]?.["params"] as { url: string }).url).toBe("https://test.local/new");
+  });
+
+  it("navigate resolves as soon as Page.loadEventFired arrives — no fixed sleep", async () => {
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket), { loadEventTimeoutMs: 30_000 });
+    await session.attachToTab("tab-1");
+    // Deliver the load event right after the navigate frame goes out —
+    // resolves in milliseconds if the wait is truly event-driven.
+    socket.routes.set("Page.navigate", () => {
+      socket.emit("Page.loadEventFired", { timestamp: 1 }, "sess-1");
+      return {};
+    });
+    const started = Date.now();
+    await session.navigate("https://test.local/fast");
+    expect(Date.now() - started).toBeLessThan(5_000);
+    socket.routes.delete("Page.navigate");
   });
 
   it("broadcastToast attaches other tabs and evaluates a visibility-gated toast", async () => {

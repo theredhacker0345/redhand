@@ -192,6 +192,8 @@ const DEFAULT_INPUT_TIMEOUT_MS = 8_000;
 export interface BrowserSessionOptions {
   /** Per-input-event timeout override (tests shrink this). */
   inputTimeoutMs?: number;
+  /** Cap for the Page.loadEventFired wait after navigate (tests shrink this). */
+  loadEventTimeoutMs?: number;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -217,6 +219,7 @@ export class BrowserSession {
   private cursor: Point | null = null;
   private readonly rng: Rng = new Rng();
   private readonly inputTimeoutMs: number;
+  private readonly loadEventTimeoutMs: number;
   /** Lazily-attached sessions for OTHER page tabs (toast broadcast). */
   private readonly sideSessions = new Map<string, string>();
   /** Executor reinstalls since the last successful snapshot — three in a row
@@ -226,6 +229,7 @@ export class BrowserSession {
   private constructor(cdp: CdpClient, options: BrowserSessionOptions = {}) {
     this.cdp = cdp;
     this.inputTimeoutMs = options.inputTimeoutMs ?? DEFAULT_INPUT_TIMEOUT_MS;
+    this.loadEventTimeoutMs = options.loadEventTimeoutMs ?? 8_000;
   }
 
   /** Test/embedding entry point — wrap an already-connected client. */
@@ -273,17 +277,40 @@ export class BrowserSession {
     return createdTab ?? { targetId: created.targetId, type: "page" };
   }
 
-  /** Navigate the attached tab to a URL and wait for the document to settle. */
+  /** Navigate the attached tab to a URL and wait for the document to settle.
+   *  Waits for Page.loadEventFired (subscribed before the navigate so the
+   *  event cannot be missed) instead of a fixed sleep; pages that never
+   *  fire it within the cap fall back to the mutation-quiet settle alone. */
   async navigate(url: string): Promise<void> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    const loaded = this.nextEvent("Page.loadEventFired", this.sessionId, this.loadEventTimeoutMs);
     await this.cdp.send("Page.navigate", { url }, { sessionId: this.sessionId });
-    await sleep(1200);
+    await loaded;
     await this.waitSettled();
     await this.ensureExecutor();
     const host = new URL(url).hostname;
     this.primaryTitle = host;
     await this.announce("viewed");
     void this.broadcastToast(`opening ${host}`).catch(() => undefined);
+  }
+
+  /** Resolve true on the next CDP event for this session, false on timeout. */
+  private nextEvent(event: string, sessionId: string, timeoutMs: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        off();
+        resolve(false);
+      }, timeoutMs);
+      const off = this.cdp.on(
+        event,
+        () => {
+          clearTimeout(timer);
+          off();
+          resolve(true);
+        },
+        sessionId,
+      );
+    });
   }
 
   /** Attach to a page target, enable domains, and install the executor. */
