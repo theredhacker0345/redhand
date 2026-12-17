@@ -1,25 +1,26 @@
-# redhand vs the field (researched 2026-11-21)
+# redhand vs the field (researched 2026-11-21, verified against redhand v4.0.0)
 
-> Status note: the redhand column marks **v1 targets** (🚧), not shipped features.
+> Status note: the redhand column describes **shipped v4.0.0** behavior — the
+> 🚧 marks of the original 2026-11-21 research are all landed.
 > Every competitor cell was verified against live sources on 2026-11-21 — links below.
 
 | Capability | **redhand** 🚧 | [Playwright MCP](https://github.com/microsoft/playwright-mcp) (MS) | [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) (Google) | [Browser MCP](https://browsermcp.io) | [stealth-browser-mcp](https://github.com/vibheksoni/stealth-browser-mcp) | [browser-use](https://github.com/browser-use/browser-use) | [ghost-cursor](https://www.npmjs.com/package/ghost-cursor) |
 |---|---|---|---|---|---|---|---|
-| Drives **your real browser** | 🚧 real profile | 🟡 via their extension | 🟡 own launch / `--autoConnect` | ✅ via their extension | ✅ real Chrome | 🟡 fresh/cloud by default | ❌ (library only) |
-| **Logged-in sessions** preserved | 🚧 ✅ | ✅ (extension mode) | 🟡 | ✅ | ✅ | 🟡 manual profile hack | ❌ |
-| **No extension install** | 🚧 ✅ (setup shortcut) | ❌ needs extension | ✅ | ❌ needs extension | ✅ | ✅ | ✅ |
-| Attach to **already-running** browser | ❌ v1 → 🔜 phase-2 add-on | ✅ | ✅ | ✅ | 🟡 | ❌ | ❌ |
-| **Element-index API** (DOM-heuristic discovery) | 🚧 ✅ core design | 🟡 a11y-tree refs | 🟡 uid snapshot | 🟡 basic click/fill | 🟡 DOM extraction | ✅ indexed elements | ❌ |
-| **State-after-every-action** (1 round-trip loop) | 🚧 ✅ core design | ❌ | 🟡 | ❌ | ❌ | 🟡 | ❌ |
-| **Humanized mouse** (curves, dwell, overshoot) | 🚧 ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (their whole product) |
-| **Humanized typing** (cadence, bursts) | 🚧 ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ | ❌ |
-| **Anti-detection hygiene** (no automation flags, lazy domain-enable) | 🚧 ✅ | ❌ | 🟡 | 🟡 (real-profile fingerprint claim) | ✅ (their focus) | 🟡 | 🟡 (input only) |
-| **Network capture** (recon / HAR) | 🚧 ✅ v1 | ✅ | ✅ | ❌ | ✅ | 🟡 | ❌ |
-| **MCP server** (agent contract) | 🚧 ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (own API) | ❌ |
-| **Evaluate JS / screenshots** | 🚧 ✅ | ✅ | ✅ | 🟡 | ✅ | ✅ | ❌ |
-| Chrome / **Brave** / Edge support | 🚧 ✅ all Chromium | ✅ | Chrome only-ish | Chrome | Chrome-family | ✅ | ✅ |
-| Self-hosted, local-only, free OSS | 🚧 ✅ | ✅ | ✅ | 🟡 free tier, closed extension | ✅ | ✅ | ✅ |
-| **Security-research / bounty workflow** positioning | 🚧 ✅ the niche | ❌ | ❌ | ❌ | 🟡 stealth-scraping | ❌ | ❌ |
+| Drives **your real browser** | ✅ real profile | 🟡 via their extension | 🟡 own launch / `--autoConnect` | ✅ via their extension | ✅ real Chrome | 🟡 fresh/cloud by default | ❌ (library only) |
+| **Logged-in sessions** preserved | ✅ | ✅ (extension mode) | 🟡 | ✅ | ✅ | 🟡 manual profile hack | ❌ |
+| **No extension install** | ✅ (launcher mode) | ❌ needs extension | ✅ | ❌ needs extension | ✅ | ✅ | ✅ |
+| Attach to **already-running** browser | ✅ bridge extension (v0.2.0) | ✅ | ✅ | ✅ | 🟡 | ❌ | ❌ |
+| **Element-index API** (DOM-heuristic discovery) | ✅ core | 🟡 a11y-tree refs | 🟡 uid snapshot | 🟡 basic click/fill | 🟡 DOM extraction | ✅ indexed elements | ❌ |
+| **State-after-every-action** (1 round-trip loop) | ✅ core | ❌ | 🟡 | ❌ | ❌ | 🟡 | ❌ |
+| **Humanized mouse** (curves, dwell, overshoot) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (their whole product) |
+| **Humanized typing** (cadence, bursts) | ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ | ❌ |
+| **Anti-detection hygiene** (no automation flags, lazy domain-enable) | ✅ | ❌ | 🟡 | 🟡 (real-profile fingerprint claim) | ✅ (their focus) | 🟡 | 🟡 (input only) |
+| **Network capture** (recon / HAR) | ✅ | ✅ | ✅ | ❌ | ✅ | 🟡 | ❌ |
+| **MCP server** (agent contract) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (own API) | ❌ |
+| **Evaluate JS / screenshots** | ✅ | ✅ | ✅ | 🟡 | ✅ | ✅ | ❌ |
+| Chrome / **Brave** / Edge support | ✅ all Chromium | ✅ | Chrome only-ish | Chrome | Chrome-family | ✅ | ✅ |
+| Self-hosted, local-only | ✅ (BSL 1.1 — free for individuals/security research) | ✅ | ✅ | 🟡 free tier, closed extension | ✅ | ✅ | ✅ |
+| **Security-research / bounty workflow** positioning | ✅ the niche | ❌ | ❌ | ❌ | 🟡 stealth-scraping | ❌ | ❌ |
 
 Legend: ✅ yes · 🟡 partial/workaround · ❌ no · 🚧 redhand v1 target · 🔜 phase-2
 
@@ -28,10 +29,10 @@ Legend: ✅ yes · 🟡 partial/workaround · ❌ no · 🚧 redhand v1 target �
 1. **Every ingredient exists somewhere** — but no single tool combines
    real-profile + element-index precision + humanized input + network capture + MCP.
    The combination is the product.
-2. **One structural gap** vs extension-based tools: attaching to an *already-running*
-   browser. redhand v1 uses a 30-second setup shortcut (browser launched with the debug
-   port from your real profile); the phase-2 `redhand-link` extension closes the gap
-   without changing the MCP API.
+2. **The structural gap closed in v0.2.0:** attaching to an *already-running*
+   browser is now the bridge extension — a token-gated localhost relay that
+   holds `chrome.debugger`, no relaunch, no native messaging. The launcher
+   shortcut remains the extension-free alternative.
 3. **Anti-detect layers are complementary, not competitive:** CloakBrowser/Camoufox/
    patchright fight on the *fingerprint* layer (patched browsers). redhand fights on the
    *behavior* layer (humanized input dynamics) while driving a genuine browser —

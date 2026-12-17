@@ -168,8 +168,12 @@ Save & connect it maintains itself:
   hub detaches it before every attach. If you still see "Another debugger is
   already attached", another client owns the tab — pick another tab.
 - `browser_tabs` and `browser_switch_tab` never force-attach a tab. List
-  tabs and switch explicitly — the first snapshot attaches to the FIRST tab
-  in the strip, so switch FIRST when the user is using the browser.
+  tabs and switch explicitly — the first attach targets the tab the
+  browser reports as ACTIVE (the one the user is looking at), falling back
+  to the first tab when there is no focus signal.
+- The hub authenticates by HMAC challenge-response: the pairing token
+  never appears in any URL. If pairing fails, re-paste the token in the
+  popup rather than hunting for it in logs.
 - One call at a time. redhand is an operator's hand, not a batch runner:
   snapshot → decide → act → read state-after. A long pre-baked script can't
   react to what the page does between actions.

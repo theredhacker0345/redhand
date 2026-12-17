@@ -39,6 +39,13 @@ const SETUP_STEPS = `redhand setup — one-time setup
    {"mcpServers": {"redhand": {"command": "npx", "args": ["redhand-mcp"]}}}
 
 The launcher shortcut launches your browser with the debug port enabled.
+
+SECURITY WARNING — launcher mode: --remote-debugging-port enables the Chrome
+DevTools Protocol, which has NO authentication. While that browser runs, any
+process on your machine can attach to it and drive it. The bridge extension
+(token-gated, challenge-response) exists precisely to avoid this — prefer it.
+If you use the launcher, close the browser when the automation is done.
+
 Re-run "redhand setup --create-shortcut" to (re)create it.`;
 
 /** PowerShell single-quoted string: the only safe delimiter — an embedded

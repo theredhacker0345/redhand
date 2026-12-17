@@ -135,7 +135,7 @@ The security-research angle gets special treatment in the docs because it's wher
 | Capability | redhand | Playwright MCP | Browser MCP | stealth-browser-mcp | browser-use | ghost-cursor |
 |---|---|---|---|---|---|---|
 | Your real browser + sessions | ✅ | via extension | ✅ via extension | ✅ | 🟡 fresh/cloud | ❌ |
-| No extension required | ✅ (bridge optional) | ❌ | ❌ | ✅ | ✅ | ✅ |
+| No extension required (launcher mode) | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Attach to running browser | ✅ (bridge — shipped in v0.2.0) | ✅ (extension) | ✅ | 🟡 | ❌ | ❌ |
 | Element-index precision API | ✅ core | 🟡 a11y refs | 🟡 basic | 🟡 | ✅ | ❌ |
 | **Shadow DOM + same-origin iframe piercing** | ✅ (open + closed roots — v0.3.0) | 🟡 aria tree covers most | ❌ | ❌ | 🟡 | ❌ |
@@ -165,12 +165,12 @@ redhand setup
 
 ### Bridge setup (attach to your already-running browser)
 
-1. Run `npx redhand-mcp` — it prints the hub URL and a **pairing token**.
+1. Run `npx redhand-mcp` — it prints the hub URL and a **pairing token** (on separate lines — the token never appears inside any URL).
 2. Load the bridge once: `chrome://extensions` → Developer mode → **Load unpacked** → `bridge/` from this repo (packaged with the npm release).
-3. Click the redhand-bridge icon, paste the pairing token (and, if your network blocks loopback WebSockets — VPN kill-switches do — set the **Hub host** to the machine's LAN IP), **Save & connect**.
+3. Click the redhand-bridge icon, paste the pairing token (and, if your network blocks loopback WebSockets — VPN kill-switches do — set the **Hub host** to the machine's LAN IP and the **Hub port** if you changed `REDHAND_BRIDGE_PORT`), **Save & connect**.
 4. Done — the extension relays `chrome.debugger` to redhand over the hub. Your browser stays running; no debug-port relaunch, ever. After the first save the bridge maintains itself: a one-minute alarm wakes the extension worker and re-attaches it, so an idle gap never costs you a re-pairing.
 
-The hub binds `127.0.0.1` only and rejects any connection without the token.
+The hub binds `127.0.0.1` only and proves the token with a per-connection **HMAC challenge-response** — the token itself never crosses the wire, so nothing a log file captures can replay it. A wrong or missing answer is closed immediately.
 
 ### Environment variables
 
@@ -235,7 +235,8 @@ redhand/
 ## Security notes
 
 - The bridge extension holds only `debugger` + `storage` + `tabs`, and talks over a localhost WebSocket — no native messaging, no per-OS host registration, no cookies permission, no storage of page data.
-- Pairing token: the server prints a random token at startup; the bridge can't connect without you pasting it into the popup. Random local processes can't attach.
+- Pairing token: the server prints a random token at startup (CSPRNG); the bridge answers a per-connection HMAC challenge with it. The token never appears in any URL or log line — a captured log proves nothing. Wrong or missing answers are closed.
+- **Launcher-mode warning:** `redhand setup`'s desktop shortcut starts your real profile with `--remote-debugging-port`. CDP has **no authentication** — while that browser runs, *any* process on your machine can attach, read the DOM, and drive it. Prefer the bridge (it exists precisely to avoid this). If you use the launcher, close the browser when the automation is done.
 - Session visibility: badge + banner while a tab is attached; `stop()` kills control instantly.
 - While attached, the controlling agent can read the attached tab's DOM — same trust level as handing the agent the page yourself. Attach deliberately.
 

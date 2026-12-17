@@ -5,7 +5,7 @@
 | Surface | Trust model |
 |---|---|
 | MCP server | Binds **localhost only** (stdio = no socket at all). Remote HTTP transport is opt-in and phase-2. |
-| Pairing | The bridge popup shows a token; the local server must present it. Random local processes cannot attach. |
+| Pairing | The hub challenges every connection with a random nonce; peers answer HMAC-SHA256(nonce, token). The token never rides a URL or a log line — a captured log proves nothing. Wrong or missing answers are closed with 4401. |
 | Tab attach | Per-tab, explicit, visible: Chrome shows the "started debugging" banner while `chrome.debugger` is attached. redhand never tries to hide it. |
 | Kill switch | `session.detach()` + extension "Detach current tab" button + closing the MCP process all sever control immediately. |
 
@@ -18,6 +18,10 @@ Read the attached tab's DOM, dispatch trusted input, evaluate JS, capture screen
 - **No cloud.** Everything is local; nothing phones home.
 - **No cookie scraping.** The tool has no cookie API surface at all — a deliberate omission that keeps the security story simple.
 - **No fingerprint patching.** We drive the genuine browser. Anti-detect is a *behavior* layer (humanized dynamics), not an environment layer.
+
+## The launcher trade-off, stated plainly
+
+`redhand setup`'s desktop shortcut starts the browser with `--remote-debugging-port`. The Chrome DevTools Protocol has **no authentication** — while that browser runs, any process on your machine can attach, read the DOM of every tab, capture screenshots and drive input. That is the price of the launcher mode; the bridge extension (HMAC-gated loopback relay) exists to avoid it. If your threat model includes untrusted local software, use the bridge and close the launcher browser when done.
 - **No stealth marketing.** The honest claim: your own automation on your own accounts and authorized targets won't behave like a bot. Defeating the hardest anti-bot stacks is not a design goal and not a promise.
 
 ## Dependency hygiene
