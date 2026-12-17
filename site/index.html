@@ -160,6 +160,33 @@ footer .brand{font-family:var(--mono);color:var(--ink);font-weight:700;display:f
 footer .brand img{width:22px;height:22px;border-radius:6px}
 footer a:hover{color:var(--red)}
 footer p{margin-bottom:9px}
+/* ============ motion layer ============ */
+#progress{position:fixed;top:0;left:0;height:2px;width:100%;z-index:200;transform-origin:0 50%;transform:scaleX(0);background:var(--red)}
+#grain{position:fixed;inset:0;z-index:999;pointer-events:none;opacity:.028;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E")}
+.blob{position:absolute;border-radius:50%;filter:blur(80px);pointer-events:none;z-index:0}
+.blob.b1{width:440px;height:440px;background:rgba(229,72,77,.09);top:-140px;left:-120px;animation:drift1 16s ease-in-out infinite alternate}
+.blob.b2{width:560px;height:560px;background:rgba(112,88,255,.06);bottom:-220px;right:-160px;animation:drift2 20s ease-in-out infinite alternate}
+@keyframes drift1{to{transform:translate(80px,60px) scale(1.14)}}
+@keyframes drift2{to{transform:translate(-70px,-50px) scale(1.08)}}
+.enter{opacity:0;transform:translateY(26px);animation:enter .95s cubic-bezier(.19,1,.22,1) forwards}
+@keyframes enter{to{opacity:1;transform:none}}
+/* masked word reveal for section headlines */
+.h2 .w{display:inline-block;overflow:hidden;vertical-align:bottom}
+.h2 .w i{display:inline-block;font-style:normal;transform:translateY(118%);transition:transform .85s cubic-bezier(.19,1,.22,1)}
+.h2.in .w i{transform:none}
+/* marquee edge fade */
+.marq{-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+/* outro giant text */
+#outro{overflow:hidden}
+#outro .giantwrap{position:relative;text-align:center}
+#outro .giant{font-size:clamp(52px,10.5vw,148px);font-weight:700;letter-spacing:-.045em;line-height:1.05;white-space:nowrap}
+#outro .g1{color:transparent;-webkit-text-stroke:1.5px rgba(20,21,25,.28)}
+#outro .g2{position:absolute;inset:0;color:var(--red);clip-path:inset(0 100% 0 0);will-change:clip-path}
+/* tilt */
+.tilt{transform-style:preserve-3d;will-change:transform}
+/* button magnetic */
+.btn{will-change:transform}
 </style>
 </head>
 <body>
@@ -177,10 +204,14 @@ footer p{margin-bottom:9px}
     </div>
   </div>
 </nav>
+<div id="progress" aria-hidden="true"></div>
+<div id="grain" aria-hidden="true"></div>
 
 <!-- HERO -->
 <header class="sect" id="hero">
   <div class="wrap">
+    <div class="blob b1" aria-hidden="true"></div>
+    <div class="blob b2" aria-hidden="true"></div>
     <p class="eyebrow center" style="justify-content:center;display:flex">Production-operator browser control</p>
     <h1>Turn your agent into <span class="word" id="word">
       <span class="on">an operator.</span><span>a superuser.</span><span>your proxy.</span>
@@ -193,14 +224,14 @@ footer p{margin-bottom:9px}
       <a class="btn ghost" href="#video">Watch it work</a>
     </div>
     <div class="statrow rv">
-      <span><b>32 ms</b>snapshot p50</span>
-      <span><b>18</b>operator tools</span>
-      <span><b>3</b>runtime deps</span>
+      <span><b><span data-count="32">32</span> ms</b>snapshot p50</span>
+      <span><b><span data-count="18">18</span></b>operator tools</span>
+      <span><b><span data-count="3">3</span></b>runtime deps</span>
       <span><b>0</b>telemetry</span>
     </div>
     <div class="mock rv" aria-label="Example redhand session">
       <div class="bar"><i></i><i></i><i></i><em>redhand — operator session</em></div>
-      <div class="term"><span class="c-dim">$</span> <span class="c-key">browser_snapshot()</span>
+      <div class="term" id="hterm"><span class="c-dim">$</span> <span class="c-key">browser_snapshot()</span>
 <span class="c-dim">→</span> 1 &lt;button&gt; <span class="c-red">"Sign in"</span>
 <span class="c-dim">→</span> 2 &lt;input type="email"&gt; <span class="c-dim">"you@x.com"</span>
 <span class="c-dim">→</span> 3 &lt;input type="password"&gt; <span class="c-red">[REDACTED credential field]</span>
@@ -340,6 +371,14 @@ footer p{margin-bottom:9px}
   </div>
 </section>
 
+<!-- OUTRO -->
+<section class="sect" id="outro" aria-hidden="true" style="padding-top:clamp(60px,8vh,110px);padding-bottom:0">
+  <div class="giantwrap">
+    <div class="giant g1">the agent's hand.</div>
+    <div class="giant g2">the agent's hand.</div>
+  </div>
+</section>
+
 <!-- INSTALL -->
 <section class="sect" id="install" style="margin:clamp(80px,10vh,120px) auto 0;max-width:calc(1120px + 8vw)">
   <div class="wrap">
@@ -420,10 +459,110 @@ var track = document.getElementById("track");
 track.innerHTML += track.innerHTML;
 
 /* reveals */
+var REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+var COARSE = matchMedia("(pointer: coarse)").matches;
 var io = new IntersectionObserver(function(es){
   es.forEach(function(e){ if (e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); } });
 }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
 document.querySelectorAll(".rv").forEach(function(el){ io.observe(el); });
+
+if (!REDUCED) {
+  /* scroll progress bar */
+  var prog = document.getElementById("progress");
+  var onScroll = function(){
+    var h = document.documentElement;
+    prog.style.transform = "scaleX(" + (h.scrollTop / (h.scrollHeight - h.clientHeight)).toFixed(4) + ")";
+  };
+  addEventListener("scroll", onScroll, { passive: true }); onScroll();
+
+  /* staggered hero entrance */
+  var heroSeq = ["#hero .eyebrow", "#hero h1", "#hero .sub", "#hero .cta"];
+  heroSeq.forEach(function(sel, i){
+    var el = document.querySelector(sel);
+    if (el) { el.classList.add("enter"); el.style.animationDelay = (0.12 + i * 0.11).toFixed(2) + "s"; }
+  });
+
+  /* terminal streams its output line by line */
+  var hterm = document.getElementById("hterm");
+  var lines = hterm.innerHTML.split("\n");
+  hterm.innerHTML = "";
+  var li = 0;
+  (function nextLine(){
+    if (li >= lines.length) return;
+    hterm.innerHTML = lines.slice(0, ++li).join("\n");
+    setTimeout(nextLine, li === 1 ? 500 : 320 + Math.random() * 180);
+  })();
+
+  /* stat count-ups */
+  document.querySelectorAll("#hero [data-count]").forEach(function(el){
+    var target = parseInt(el.getAttribute("data-count"), 10), t0 = performance.now();
+    (function tick(t){
+      var p = Math.min((t - t0 - 900) / 1300, 1);
+      if (p < 0) { requestAnimationFrame(tick); return; }
+      el.textContent = Math.round(target * (1 - Math.pow(1 - p, 4)));
+      if (p < 1) requestAnimationFrame(tick);
+    })(t0);
+  });
+
+  /* masked word reveals on every section headline */
+  var io2 = new IntersectionObserver(function(es){
+    es.forEach(function(e){ if (e.isIntersecting){ e.target.classList.add("in"); io2.unobserve(e.target); } });
+  }, { threshold: 0.4 });
+  document.querySelectorAll(".sect .h2").forEach(function(h){
+    var idx = 0;
+    Array.prototype.slice.call(h.childNodes).forEach(function(n){
+      if (n.nodeType !== 3) return;
+      var frag = document.createDocumentFragment();
+      n.textContent.split(/(\s+)/).forEach(function(part){
+        if (!part) return;
+        if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(" ")); return; }
+        var w = document.createElement("span"); w.className = "w";
+        var inner = document.createElement("i"); inner.textContent = part;
+        inner.style.transitionDelay = (idx++ * 45) + "ms";
+        w.appendChild(inner); frag.appendChild(w);
+      });
+      h.replaceChild(frag, n);
+    });
+    io2.observe(h);
+  });
+
+  /* video parallax */
+  var vf = document.querySelector("#video .frame");
+  addEventListener("scroll", function(){
+    var r = vf.getBoundingClientRect(), c = (r.top + r.height / 2 - innerHeight / 2) / innerHeight;
+    if (c > -1.2 && c < 1.2) vf.style.transform = "translateY(" + (c * 28).toFixed(1) + "px)";
+  }, { passive: true });
+
+  /* outro giant text fills with red on scroll */
+  var outro = document.getElementById("outro"), g2 = outro.querySelector(".g2");
+  addEventListener("scroll", function(){
+    var r = outro.getBoundingClientRect();
+    var p = Math.max(0, Math.min(1, (innerHeight - r.top) / (innerHeight * 0.85)));
+    g2.style.clipPath = "inset(0 " + ((1 - p) * 100).toFixed(1) + "% 0 0)";
+  }, { passive: true });
+
+  if (!COARSE) {
+    /* tilt on cards */
+    document.querySelectorAll("#sec .card, #how .col, .mock").forEach(function(card){
+      card.classList.add("tilt");
+      card.addEventListener("pointermove", function(e){
+        var r = card.getBoundingClientRect();
+        var dx = (e.clientX - r.left) / r.width - 0.5, dy = (e.clientY - r.top) / r.height - 0.5;
+        card.style.transform = "perspective(900px) rotateY(" + (dx * 5).toFixed(2) + "deg) rotateX(" + (-dy * 4).toFixed(2) + "deg)";
+      });
+      card.addEventListener("pointerleave", function(){ card.style.transform = ""; });
+    });
+    /* magnetic buttons */
+    document.querySelectorAll(".btn").forEach(function(b){
+      b.addEventListener("pointermove", function(e){
+        var r = b.getBoundingClientRect();
+        var dx = (e.clientX - r.left - r.width / 2) * 0.22, dy = (e.clientY - r.top - r.height / 2) * 0.3;
+        b.style.transform = "translate(" + dx.toFixed(1) + "px," + dy.toFixed(1) + "px)";
+      });
+      b.addEventListener("pointerleave", function(){ b.style.transform = ""; });
+    });
+  }
+}
 })();
 </script>
 </body>
