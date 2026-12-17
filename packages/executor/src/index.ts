@@ -797,6 +797,70 @@ export const EXECUTOR_SOURCE = `
     return { done: true };
   }
 
+  /* ---------- file upload support (browser_upload) ---------- */
+
+  /* Flag the indexed element as the upload target and re-assert its
+     data-redhand-id attribute so the driver can find the DOM node from
+     CDP's DOM domain (DOM.querySelector) for DOM.setFileInputFiles. */
+  function markUpload(i) {
+    var el = element(i);
+    if (!el) { return { ok: false, error: 'no element at index ' + i }; }
+    var tag = el.tagName ? el.tagName.toUpperCase() : '';
+    var type = tag === 'INPUT' ? String(el.type || '').toLowerCase() : '';
+    if (tag !== 'INPUT' || type !== 'file') {
+      return { ok: false, error: 'index ' + i + ' is not a file input (<' + tag.toLowerCase() + (type ? ' type=' + type : '') + '>)' };
+    }
+    try { el.setAttribute(INDEX_ATTR, String(i)); } catch (err) { /* attribute-locked page */ }
+    return { ok: true, isFile: true };
+  }
+
+  /* Fire input+change after DOM.setFileInputFiles — framework bindings
+     (React/Vue) listen for change; CDP sets files without user events. */
+  function fireChange(i) {
+    var el = element(i);
+    if (!el) { return { ok: false }; }
+    try {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (err) { return { ok: false }; }
+    return { ok: true };
+  }
+
+  /* ---------- fuzzy element resolution (browser_act) ---------- */
+
+  /* Score every CURRENTLY indexed element against a text query — exact
+     visible-text match first, then aria-label, then prefix, then substring.
+     Returns ranked candidates so the driver can act on a unique hit or
+     surface an ambiguity instead of guessing. */
+  function resolveElement(query) {
+    var q = String(query.text || '').trim().toLowerCase();
+    if (!q) { return { matches: [] }; }
+    var out = [];
+    for (var key in registry) {
+      var el = registry[key];
+      var text = visibleText(el) || '';
+      var aria = (el.getAttribute && el.getAttribute('aria-label')) || '';
+      var placeholder = (el.getAttribute && el.getAttribute('placeholder')) || '';
+      var lowerText = text.toLowerCase();
+      var lowerAria = String(aria).toLowerCase();
+      var lowerPlaceholder = String(placeholder).toLowerCase();
+      var score = 0;
+      if (lowerText === q) { score = 100; }
+      else if (lowerAria === q) { score = 95; }
+      else if (lowerText.indexOf(q) === 0) { score = 80; }
+      else if (lowerAria.indexOf(q) === 0) { score = 75; }
+      else if (lowerPlaceholder === q) { score = 70; }
+      else if (lowerText.indexOf(q) !== -1) { score = 60; }
+      else if (lowerAria.indexOf(q) !== -1) { score = 55; }
+      else if (lowerPlaceholder.indexOf(q) !== -1) { score = 50; }
+      if (score > 0) {
+        out.push({ index: Number(key), tag: el.tagName.toLowerCase(), text: text.slice(0, 80), ariaLabel: String(aria).slice(0, 80) || undefined, score: score });
+      }
+    }
+    out.sort(function (a, b) { return b.score - a.score || a.index - b.index; });
+    return { matches: out.slice(0, 8) };
+  }
+
   /* ---------- form field matching (browser_fill) ---------- */
 
   var SKIP_FILL_TYPES = { hidden: 1, file: 1, button: 1, submit: 1, reset: 1, image: 1 };
@@ -1191,6 +1255,9 @@ export const EXECUTOR_SOURCE = `
     extract: extract,
     checkAwait: checkAwait,
     domClick: domClick,
+    markUpload: markUpload,
+    fireChange: fireChange,
+    resolveElement: resolveElement,
     highlight: highlight,
     unhighlight: unhighlight,
     tagOf: function (i) {

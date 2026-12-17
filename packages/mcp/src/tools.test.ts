@@ -1,8 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { CdpClient } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
+
+const UPLOAD_FILE = path.join(os.tmpdir(), `redhand-tools-test-${process.pid}.txt`);
 
 const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
 
@@ -50,8 +55,25 @@ describe("tool handlers (fixture-driven session)", () => {
     socket.routes.set("Input.insertText", () => ({}));
     socket.routes.set("Input.dispatchMouseEvent", () => ({}));
     socket.routes.set("Input.dispatchKeyEvent", () => ({}));
+    socket.routes.set("DOM.getDocument", () => ({ root: { nodeId: 1 } }));
+    socket.routes.set("DOM.querySelector", () => ({ nodeId: 5 }));
+    socket.routes.set("DOM.setFileInputFiles", () => ({}));
     socket.routes.set("Runtime.evaluate", (params) => {
       const expression = (params as { expression: string }).expression;
+      if (expression.includes("markUpload")) {
+        return { result: { type: "object", value: { ok: true, isFile: true } } };
+      }
+      if (expression.includes("fireChange")) {
+        return { result: { type: "object", value: { ok: true } } };
+      }
+      if (expression.includes("resolveElement")) {
+        return {
+          result: {
+            type: "object",
+            value: { matches: [{ index: 1, tag: "button", text: "Go", score: 100 }] },
+          },
+        };
+      }
       if (expression.includes("tagOf")) {
         const m = expression.match(/tagOf\((\d+)\)/);
         return { result: { type: "string", value: m && m[1] === "2" ? "input" : "button" } };
@@ -111,6 +133,7 @@ describe("tool handlers (fixture-driven session)", () => {
     session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
     await session.attachToTab("tab-1");
     await session.snapshot();
+    fs.writeFileSync(UPLOAD_FILE, "upload fixture\n");
   });
 
   it("runs every tool handler without throwing and yields content", async () => {
@@ -133,6 +156,8 @@ describe("tool handlers (fixture-driven session)", () => {
       browser_tabs: {},
       browser_snapshot: {},
       browser_switch_tab: { targetId: "tab-1" },
+      browser_upload: { index: 2, paths: [UPLOAD_FILE] },
+      browser_act: { action: "click", target: "Go" },
     };
     for (const tool of toolDefinitions()) {
       const input = inputs[tool.name];

@@ -7,7 +7,7 @@ The agent's hand inside your browser — production-operator-grade browser contr
 ```
 ┌─────────────────┐      MCP (stdio)        ┌──────────────────┐   CDP/bridge   ┌──────────────────┐
 │  AI agent        │ ◄────────────────────► │  redhand server   │ ◄────────────► │  YOUR browser     │
-│  Claude/Cursor/  │                         │  18 operator      │                │  (real profile,   │
+│  Claude/Cursor/  │                         │  20 operator      │                │  (real profile,   │
 │  ZCode/script    │                         │  tools            │                │   your sessions)  │
 └─────────────────┘                          └──────────────────┘                └──────────────────┘
 ```

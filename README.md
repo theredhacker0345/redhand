@@ -49,7 +49,7 @@ browser_type(2, "you@x.com")   browser_type(3, "••••••")   browser_c
 
 ## Contents
 
-[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 18 tools](#the-18-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
+[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 20 tools](#the-20-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
 
 ---
 
@@ -72,7 +72,7 @@ The engine implements operator patterns proven in production — element-index a
 
 ```mermaid
 flowchart LR
-    A["AI agent<br/>Claude · Cursor · any MCP client"] <-->|MCP stdio| B["@redhand/mcp<br/>18 operator tools"]
+    A["AI agent<br/>Claude · Cursor · any MCP client"] <-->|MCP stdio| B["@redhand/mcp<br/>20 operator tools"]
     B --> H["@redhand/humanize<br/>curves · dwell · cadence"]
     B --> C["@redhand/core<br/>CDP client + element index"]
     B --> X["@redhand/executor<br/>in-page engine, zero deps"]
@@ -184,12 +184,12 @@ it are precise and safe; agents that don't guess.
 
 ---
 
-## The 18 tools
+## The 20 tools
 
 | Group | Tools |
 |---|---|
-| **See** | `browser_snapshot` (indexed, pierced, redacted) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_console` · `browser_network` · `browser_downloads` |
-| **Act** | `browser_click` · `browser_type` · `browser_press` (combos: `ctrl+shift+t`, `f5`) · `browser_scroll` · `browser_select` · `browser_hover` · `browser_fill` (many fields, one call) |
+| **See** | `browser_snapshot` (indexed, pierced incl. cross-origin frames, redacted; `diffOnly` mode) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_console` · `browser_network` · `browser_downloads` |
+| **Act** | `browser_click` · `browser_type` · `browser_press` (combos: `ctrl+shift+t`, `f5`) · `browser_scroll` (humanized wheel plan) · `browser_select` · `browser_hover` · `browser_fill` (many fields, one call) · `browser_act` (act by visible text — fuzzy resolve, honest ambiguity) · `browser_upload` (real files into `<input type=file>`, frames included) |
 | **Wait** | `browser_wait_settled` (mutation-quiet) · `browser_await` (text / selector count / URL — typed TIMEOUT) |
 | **Operate** | `browser_evaluate` · `browser_extract` (tables → header-keyed JSON, cards → field maps) · `browser_tabs` · `browser_switch_tab` |
 
@@ -273,7 +273,7 @@ redhand/
 │   ├── core/          # CDP client (raw WebSocket, own implementation) + index layer
 │   ├── executor/      # in-page engine (TS → built to zero-dep JS, injected per page)
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
-│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 18 tools
+│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 20 tools
 │   └── cli/           # setup wizard, attach, serve
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load

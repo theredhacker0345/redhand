@@ -75,6 +75,8 @@ export const piercingReportSchema = z.object({
   closedShadowRoots: z.number().int().min(0),
   sameOriginFrames: z.number().int().min(0),
   crossOriginFramesSkipped: z.number().int().min(0),
+  /** OOPIF frames pierced through separate CDP sessions (driver-side count). */
+  crossOriginFramesPierced: z.number().int().min(0).optional(),
 });
 
 export type PiercingReport = z.infer<typeof piercingReportSchema>;
@@ -153,6 +155,38 @@ export const domClickResultSchema = z.object({
 });
 
 export type DomClickResult = z.infer<typeof domClickResultSchema>;
+
+/** Executor markUpload() result — flags an indexed file input for CDP upload. */
+export const markUploadResultSchema = z.object({
+  ok: z.boolean(),
+  isFile: z.boolean().optional(),
+  error: z.string().max(300).optional(),
+});
+
+export type MarkUploadResult = z.infer<typeof markUploadResultSchema>;
+
+/** Executor fireChange() result — post-upload input/change dispatch. */
+export const changeResultSchema = z.object({ ok: z.boolean() });
+
+export type ChangeResult = z.infer<typeof changeResultSchema>;
+
+/** One fuzzy resolve candidate (browser_act target matching). */
+export const resolveMatchSchema = z.object({
+  index: z.number().int().min(1),
+  tag: z.string().max(32),
+  text: z.string().max(80).optional(),
+  ariaLabel: z.string().max(80).optional(),
+  score: z.number().int().min(1).max(100),
+});
+
+export type ResolveMatch = z.infer<typeof resolveMatchSchema>;
+
+/** Executor resolveElement() result. */
+export const resolveResultSchema = z.object({
+  matches: z.array(resolveMatchSchema).max(8),
+});
+
+export type ResolveResult = z.infer<typeof resolveResultSchema>;
 
 /** Executor highlight() result. */
 export const highlightResultSchema = z.object({

@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { BridgeHub, generatePairingToken } from "./bridge-hub.js";
+import { BridgeHub } from "./bridge-hub.js";
+import { loadOrCreatePairingToken } from "./pairing-store.js";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
@@ -48,7 +49,12 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
       ? new BridgeHub({
           port: options.bridgePort ?? Number(process.env["REDHAND_BRIDGE_PORT"] ?? 9223),
           host: options.bridgeHost ?? process.env["REDHAND_BRIDGE_HOST"] ?? "127.0.0.1",
-          token: options.bridgeToken ?? process.env["REDHAND_BRIDGE_TOKEN"] ?? generatePairingToken(),
+          token:
+            options.bridgeToken ??
+            process.env["REDHAND_BRIDGE_TOKEN"] ??
+            /* Persisted across restarts so the extension pairs once — the
+               explicit env option still wins for reproducible setups. */
+            loadOrCreatePairingToken(),
         })
       : null;
 
@@ -56,7 +62,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     if (state.session !== null) return state.session;
     if (mode === "cdp") {
       const cdpHost = process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1";
-      state.session = await BrowserSession.connect({ port: cdpPort, host: cdpHost });
+      state.session = await BrowserSession.connect({ port: cdpPort, host: cdpHost, allowOopif: true });
     } else {
       // Bridge mode: wait for the extension peer, then attach through the hub.
       const deadline = Date.now() + 120_000;

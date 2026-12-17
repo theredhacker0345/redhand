@@ -9,6 +9,9 @@ import {
   checkAwaitResultSchema,
   domClickResultSchema,
   highlightResultSchema,
+  markUploadResultSchema,
+  changeResultSchema,
+  resolveResultSchema,
   type EvaluateResult,
   type RedhandElement,
   type Rect,
@@ -18,6 +21,9 @@ import {
   type CheckAwaitResult,
   type DomClickResult,
   type HighlightResult,
+  type MarkUploadResult,
+  type ChangeResult,
+  type ResolveResult,
 } from "./schema.js";
 import { EXECUTOR_SOURCE, EXECUTOR_VERSION } from "@redhand/executor";
 
@@ -155,6 +161,36 @@ export async function highlight(cdp: CdpClient, sessionId: string, index: number
   return parsed.data;
 }
 
+/** Flag an indexed element as the upload target (must be a file input). */
+export async function markUploadTarget(cdp: CdpClient, sessionId: string, index: number): Promise<MarkUploadResult> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.markUpload(${index})`);
+  const parsed = markUploadResultSchema.safeParse(unwrapEvaluate(raw, "markUpload"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor markUpload failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Fire input+change on an indexed element after a CDP file assignment. */
+export async function dispatchChange(cdp: CdpClient, sessionId: string, index: number): Promise<ChangeResult> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.fireChange(${index})`);
+  const parsed = changeResultSchema.safeParse(unwrapEvaluate(raw, "fireChange"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor fireChange failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Fuzzy-match a text query against the currently indexed elements. */
+export async function resolveElements(cdp: CdpClient, sessionId: string, text: string): Promise<ResolveResult> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.resolveElement(${JSON.stringify({ text })})`);
+  const parsed = resolveResultSchema.safeParse(unwrapEvaluate(raw, "resolveElement"));
+  if (!parsed.success) {
+    throw new RedhandError("VALIDATION", "Executor resolveElement failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
 /** Remove the highlight outline. */
 export async function unhighlight(cdp: CdpClient, sessionId: string): Promise<void> {
   await cdp.evaluate(sessionId, "window.__redhand.unhighlight()");
@@ -228,8 +264,15 @@ export function renderPiercing(report: SnapshotEnvelope["piercing"]): string {
   if (report.sameOriginFrames > 0) {
     parts.push(`${report.sameOriginFrames} same-origin iframe(s) descended`);
   }
+  if (report.crossOriginFramesPierced !== undefined && report.crossOriginFramesPierced > 0) {
+    parts.push(`${report.crossOriginFramesPierced} cross-origin iframe(s) pierced (OOPiF sessions)`);
+  }
   if (report.crossOriginFramesSkipped > 0) {
-    parts.push(`${report.crossOriginFramesSkipped} cross-origin iframe(s) skipped (not same-origin — content inaccessible by design)`);
+    parts.push(
+      report.crossOriginFramesPierced !== undefined && report.crossOriginFramesPierced > 0
+        ? `${report.crossOriginFramesSkipped} cross-origin iframe(s) still out of reach`
+        : `${report.crossOriginFramesSkipped} cross-origin iframe(s) skipped (not same-origin — content inaccessible by design)`,
+    );
   }
   return parts.length > 0 ? parts.join(" · ") : "no shadow roots or iframes on page";
 }

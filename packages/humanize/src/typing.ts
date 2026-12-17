@@ -14,6 +14,8 @@ export type TypingStep =
 export interface CadenceOptions {
   /** Probability of a typo-and-correct on a given letter (default 0 — set ~0.08 for ghost mode). */
   typoProbability?: number;
+  /** Session persona tempo multiplier applied to every delay (default 1). */
+  delayScale?: number;
   /** Seeded RNG for deterministic tests. */
   rng?: Rng;
 }
@@ -42,9 +44,9 @@ function neighborsOf(ch: string): string[] {
   return [ch];
 }
 
-function charDelay(rng: Rng): number {
+function charDelay(rng: Rng, delayScale = 1): number {
   // Bursty: lognormal-ish via clamped normal, fast median with long tail.
-  return Math.max(25, Math.round(rng.normal(95, 40)));
+  return Math.max(25, Math.round(rng.normal(95, 40) * delayScale));
 }
 
 function isWordBoundary(ch: string): boolean {
@@ -62,6 +64,7 @@ function isPunctuation(ch: string): boolean {
 export function cadence(text: string, options: CadenceOptions = {}): TypingStep[] {
   const rng = options.rng ?? new Rng();
   const typoProbability = options.typoProbability ?? 0;
+  const delayScale = options.delayScale ?? 1;
   const steps: TypingStep[] = [];
 
   for (const ch of text) {
@@ -69,14 +72,14 @@ export function cadence(text: string, options: CadenceOptions = {}): TypingStep[
     if (isLetter && rng.chance(typoProbability)) {
       const neighbors = neighborsOf(ch);
       const wrong = rng.pick(neighbors);
-      steps.push({ kind: "char", char: ch === ch.toUpperCase() ? wrong.toUpperCase() : wrong, delayMs: charDelay(rng) });
-      steps.push({ kind: "erase", delayMs: rng.int(90, 180) });
+      steps.push({ kind: "char", char: ch === ch.toUpperCase() ? wrong.toUpperCase() : wrong, delayMs: charDelay(rng, delayScale) });
+      steps.push({ kind: "erase", delayMs: Math.max(60, Math.round(rng.int(90, 180) * delayScale)) });
     }
-    steps.push({ kind: "char", char: ch, delayMs: charDelay(rng) });
+    steps.push({ kind: "char", char: ch, delayMs: charDelay(rng, delayScale) });
     if (isPunctuation(ch)) {
-      steps.push({ kind: "pause", delayMs: rng.int(80, 180) });
+      steps.push({ kind: "pause", delayMs: Math.max(40, Math.round(rng.int(80, 180) * delayScale)) });
     } else if (isWordBoundary(ch)) {
-      steps.push({ kind: "pause", delayMs: rng.int(100, 240) });
+      steps.push({ kind: "pause", delayMs: Math.max(50, Math.round(rng.int(100, 240) * delayScale)) });
     }
   }
   return steps;

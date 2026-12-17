@@ -26,9 +26,16 @@ import {
   type Rect,
   type TargetInfo,
 } from "@redhand/core";
-import { Rng, cadence, dwell, mousePath, type Point } from "@redhand/humanize";
+import { Rng, Persona, cadence, dwell, mousePath, wheelPlan, type Point } from "@redhand/humanize";
 import { computeHubHmac } from "./bridge-hub.js";
 import type { PreludeTransport } from "@redhand/core";
+import {
+  markUploadTarget as coreMarkUpload,
+  dispatchChange as coreFireChange,
+  resolveElements as coreResolveElements,
+  type ResolveMatch,
+} from "@redhand/core";
+import fs from "node:fs";
 
 /**
  * BrowserSession — one attached tab of the user's real browser.
@@ -103,6 +110,18 @@ const downloadProgressSchema = z.object({
   receivedBytes: z.number().optional(),
   totalBytes: z.number().optional(),
 });
+const boxModelSchema = z.object({
+  model: z.object({
+    border: z.tuple([
+      z.number(), z.number(), z.number(), z.number(),
+      z.number(), z.number(), z.number(), z.number(),
+    ]),
+  }),
+});
+const domNodeSchema = z.object({ nodeId: z.number().int().min(0) });
+/** Merged snapshot ceiling — the executor's own per-document cap already
+ *  applies per session; the union never exceeds the tooling envelope. */
+const MAX_MERGED_ELEMENTS = 1500;
 
 /** Credential-looking query parameter names — values get masked in URLs.
  *  Boundary-anchored so sortkey/cachekey survive and api_key/token/otp do
@@ -242,6 +261,27 @@ export interface BrowserSessionOptions {
   inputTimeoutMs?: number;
   /** Cap for the Page.loadEventFired wait after navigate (tests shrink this). */
   loadEventTimeoutMs?: number;
+  /** Allow Target.setAutoAttach OOPiF piercing (debug-port attach only —
+   *  the bridge extension relays target-scoped chrome.debugger, which has
+   *  no child-session channel). Default false. */
+  allowOopif?: boolean;
+}
+
+/** One pierced cross-origin frame: its own CDP session + where it sits. */
+interface FrameInfo {
+  /** Child session id (frame document realm). */
+  sessionId: string;
+  /** Frame id, from the frame session's own Page.getFrameTree root. */
+  frameId: string | null;
+  /** Owner <iframe> element's backend node id in the PARENT document. */
+  ownerBackendId: number | null;
+  /** Session id of the document that hosts the frame element. */
+  parentSessionId: string;
+  /** Viewport offset of the frame origin in the TOP page's coordinates. */
+  ox: number;
+  oy: number;
+  /** Merged-index ← frame-local-index mapping from the latest snapshot. */
+  localToMerged: Map<number, number>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -273,11 +313,23 @@ export class BrowserSession {
   /** Executor reinstalls since the last successful snapshot — three in a row
    *  means the page is actively fighting the executor, not just navigating. */
   private reinstallBudget = 3;
+  /** Pierced cross-origin frames (OOPiF), keyed by child session id. */
+  private readonly frames = new Map<string, FrameInfo>();
+  /** Per-snapshot routing: merged element index → frame info (absent = top). */
+  private readonly frameIndexes = new Map<number, FrameInfo>();
+  /** Whether Target.setAutoAttach piercing was accepted by the transport. */
+  private oopifAvailable = false;
+  /** Session persona — one consistent human profile for this attach. */
+  private readonly persona: Persona = new Persona();
+  /** OOPiF piercing switch (from constructor options). */
+  private readonly allowOopif: boolean;
 
   private constructor(cdp: CdpClient, options: BrowserSessionOptions = {}) {
     this.cdp = cdp;
     this.inputTimeoutMs = options.inputTimeoutMs ?? DEFAULT_INPUT_TIMEOUT_MS;
     this.loadEventTimeoutMs = options.loadEventTimeoutMs ?? 8_000;
+    this.allowOopif = options.allowOopif === true;
+    this.bindOopifHandlers();
   }
 
   /** Test/embedding entry point — wrap an already-connected client. */
@@ -291,10 +343,10 @@ export class BrowserSession {
  *  `token` opts into the bridge hub's HMAC challenge-response: the hub
  *  challenges, the agent answers, then CDP traffic flows — the token never
  *  rides a URL. */
-  static async connect(opts: { port?: number; host?: string; wsUrl?: string; token?: string } = {}): Promise<BrowserSession> {
+  static async connect(opts: { port?: number; host?: string; wsUrl?: string; token?: string; allowOopif?: boolean } = {}): Promise<BrowserSession> {
     const wsUrl = opts.wsUrl ?? (await CdpClient.discover(opts.port ?? 9222, opts.host ?? "127.0.0.1")).wsUrl;
     const cdp = await CdpClient.connect(wsUrl, opts.token ? { prelude: hubHandshakePrelude(opts.token) } : {});
-    return new BrowserSession(cdp);
+    return new BrowserSession(cdp, { allowOopif: opts.allowOopif === true });
   }
 
   /** Attach to a page tab if nothing is attached yet. Prefers the tab the
@@ -382,6 +434,78 @@ export class BrowserSession {
     this.bindConsoleHandlers(this.sessionId);
     await this.enableDownloads();
     await this.ensureExecutor();
+    await this.enableOopifPiercing();
+  }
+
+  /**
+   * Turn on OOPIF auto-attach: every cross-origin iframe gets its own CDP
+   * session, the executor installs there too, and snapshots merge the
+   * frame's indexed elements with viewport-composed coordinates. Only on
+   * transports that can address child sessions (debug-port attach); over
+   * the bridge this is a no-op and same-origin piercing still applies.
+   */
+  private async enableOopifPiercing(): Promise<void> {
+    if (!this.allowOopif || this.sessionId === null) return;
+    try {
+      await this.cdp.send(
+        "Target.setAutoAttach",
+        { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] },
+        { sessionId: this.sessionId },
+      );
+      this.oopifAvailable = true;
+    } catch {
+      this.oopifAvailable = false;
+    }
+  }
+
+  /**
+   * React to auto-attached frame sessions: enable the domains the executor
+   * needs, install the executor into the frame document, and recurse (the
+   * frame may itself embed cross-origin frames). Frames register WITHOUT a
+   * resolved offset — that is recomputed per snapshot from the frame tree.
+   */
+  private bindOopifHandlers(): void {
+    this.cdp.on("Target.attachedToTarget", (raw, parentSessionId) => {
+      if (!this.oopifAvailable) return;
+      const p = this.frameAttachedSchema.parse(raw);
+      if (p.targetInfo.type !== "iframe" || this.sessionId === null) return;
+      void this.registerFrame(p.sessionId, parentSessionId ?? this.sessionId).catch(() => undefined);
+    });
+    this.cdp.on("Target.detachedFromTarget", (raw) => {
+      const p = z.object({ sessionId: z.string() }).parse(raw);
+      this.frames.delete(p.sessionId);
+    });
+  }
+
+  private frameAttachedSchema = z.object({
+    sessionId: z.string(),
+    targetInfo: z.object({ targetId: z.string(), type: z.string(), url: z.string().optional() }),
+  });
+
+  private async registerFrame(childSessionId: string, parentSessionId: string): Promise<void> {
+    if (this.frames.has(childSessionId)) return;
+    await this.cdp.send("Page.enable", {}, { sessionId: childSessionId });
+    await this.cdp.send("Runtime.enable", {}, { sessionId: childSessionId });
+    await installExecutor(this.cdp, childSessionId);
+    const frame: FrameInfo = {
+      sessionId: childSessionId,
+      frameId: null,
+      ownerBackendId: null,
+      parentSessionId,
+      ox: 0,
+      oy: 0,
+      localToMerged: new Map<number, number>(),
+    };
+    this.frames.set(childSessionId, frame);
+    try {
+      await this.cdp.send(
+        "Target.setAutoAttach",
+        { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] },
+        { sessionId: childSessionId },
+      );
+    } catch {
+      /* transport without child-session addressing — this frame still works */
+    }
   }
 
   /**
@@ -562,6 +686,7 @@ export class BrowserSession {
     rendered: string;
     diff: SnapshotDiff | null;
     piercing: PiercingReport;
+    hasPrevious: boolean;
   }> {
     if (this.sessionId === null) {
       throw new RedhandError("NOT_ATTACHED", "No tab attached");
@@ -594,11 +719,124 @@ export class BrowserSession {
     if (envelope.tampered) {
       throw new RedhandError("TAMPERING", "Page locked or replaced the redhand executor API — snapshot cannot be trusted");
     }
-    const diff = diffSnapshots(this.lastSnapshot, elements);
-    this.lastSnapshot = elements;
+    const piercing = { ...envelope.piercing };
+    const merged = await this.mergeFrameSnapshots(elements, piercing);
+    const diff = diffSnapshots(this.lastSnapshot, merged);
+    this.lastSnapshot = merged;
+    this.snapshotsTaken += 1;
     void this.broadcastToast(`viewing: ${this.primaryTitle}`).catch(() => undefined);
-    const rendered = `${renderSnapshot(elements)}\n== PIERCING == ${renderPiercing(envelope.piercing)}`;
-    return { elements, rendered, diff, piercing: envelope.piercing };
+    const rendered = `${renderSnapshot(merged)}\n== PIERCING == ${renderPiercing(piercing)}`;
+    return { elements: merged, rendered, diff, piercing, hasPrevious: this.snapshotsTaken > 1 };
+  }
+
+  private snapshotsTaken = 0;
+
+  /**
+   * Merge pierced cross-origin frame snapshots into the top document's list:
+   * frame-local rects get the frame's viewport offset, indexes continue
+   * after the top document's, and the index→frame routing map is rebuilt.
+   */
+  private async mergeFrameSnapshots(
+    top: RedhandElement[],
+    piercing: PiercingReport,
+  ): Promise<RedhandElement[]> {
+    this.frameIndexes.clear();
+    if (this.frames.size === 0 || !this.oopifAvailable) return top;
+    const ordered = await this.resolveFrameOffsets();
+    if (ordered.length === 0) {
+      return top;
+    }
+    let nextIndex = top.length + 1;
+    const merged = [...top];
+    for (const frame of ordered) {
+      frame.localToMerged.clear();
+      let envelope: SnapshotEnvelope;
+      try {
+        envelope = await coreSnapshot(this.cdp, frame.sessionId);
+      } catch {
+        continue;
+      }
+      for (const el of envelope.elements) {
+        if (nextIndex > MAX_MERGED_ELEMENTS) break;
+        const shifted: RedhandElement = {
+          ...el,
+          index: nextIndex,
+          rect: { x: el.rect.x + frame.ox, y: el.rect.y + frame.oy, width: el.rect.width, height: el.rect.height },
+          inFrame: true,
+        };
+        frame.localToMerged.set(el.index, nextIndex);
+        this.frameIndexes.set(nextIndex, frame);
+        merged.push(shifted);
+        nextIndex += 1;
+      }
+    }
+    if (this.frameIndexes.size > 0) {
+      piercing.crossOriginFramesPierced = ordered.length;
+    }
+    return merged;
+  }
+
+  /**
+   * Resolve each frame's viewport offset in TOP coordinates: the frame
+   * session's own Page.getFrameTree gives its frame id; the parent session's
+   * DOM.getFrameOwner + DOM.getBoxModel give the owner <iframe>'s box.
+   * Frames that cannot be anchored (owner lookup failed) are skipped.
+   */
+  private async resolveFrameOffsets(): Promise<FrameInfo[]> {
+    if (this.sessionId === null) return [];
+    const ordered: FrameInfo[] = [];
+    for (const frame of [...this.frames.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId))) {
+      const info = await this.resolveFrameOrigin(frame);
+      if (info !== null) {
+        frame.ox = info.ox;
+        frame.oy = info.oy;
+        ordered.push(frame);
+      }
+    }
+    return ordered;
+  }
+
+  /** Resolve one frame's frameId + owner box origin; null when unreachable. */
+  private async resolveFrameOrigin(frame: FrameInfo): Promise<{ ox: number; oy: number } | null> {
+    try {
+      if (frame.frameId === null) {
+        const tree = await this.cdp.send(
+          "Page.getFrameTree",
+          {},
+          { sessionId: frame.sessionId, schema: z.object({ frameTree: z.object({ frame: z.object({ id: z.string() }) }) }) },
+        );
+        frame.frameId = tree.frameTree.frame.id;
+      }
+      if (frame.ownerBackendId === null) {
+        const owner = await this.cdp.send(
+          "DOM.getFrameOwner",
+          { frameId: frame.frameId },
+          { sessionId: frame.parentSessionId, schema: z.object({ backendNodeId: z.number() }) },
+        );
+        frame.ownerBackendId = owner.backendNodeId;
+      }
+      const box = await this.cdp.send(
+        "DOM.getBoxModel",
+        { backendNodeId: frame.ownerBackendId },
+        { sessionId: frame.parentSessionId, schema: boxModelSchema },
+      );
+      /* border quad = x1,y1,x2,y2,x3,y3,x4,y4 — origin is min x / min y */
+      const xs = [box.model.border[0], box.model.border[2], box.model.border[4], box.model.border[6]];
+      const ys = [box.model.border[1], box.model.border[3], box.model.border[5], box.model.border[7]];
+      return { ox: Math.round(Math.min(...xs)), oy: Math.round(Math.min(...ys)) };
+    } catch {
+      frame.ownerBackendId = null;
+      return null;
+    }
+  }
+
+  /** Routing for an indexed element: frame session + offset, or the top. */
+  private routeFor(index: number): { sessionId: string; ox: number; oy: number } {
+    const frame = this.frameIndexes.get(index);
+    if (frame !== undefined) {
+      return { sessionId: frame.sessionId, ox: frame.ox, oy: frame.oy };
+    }
+    return { sessionId: this.sessionId ?? "", ox: 0, oy: 0 };
   }
 
   private lastSnapshot: RedhandElement[] = [];
@@ -624,7 +862,7 @@ export class BrowserSession {
 
   private async pressAndRelease(point: Point): Promise<void> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    await sleep(dwell(this.rng));
+    await sleep(Math.max(60, Math.round(dwell(this.rng) * this.persona.dwellBias)));
     await this.cdp.evaluate(this.sessionId, `__redhand.cursorClick(${point.x}, ${point.y})`);
     await this.cdp.send(
       "Input.dispatchMouseEvent",
@@ -642,8 +880,9 @@ export class BrowserSession {
 
   private async moveTo(i: number, mode: HumanizeMode): Promise<Point> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    await coreScrollIntoView(this.cdp, this.sessionId, i);
-    const rect = await coreLiveRect(this.cdp, this.sessionId, i);
+    const route = this.routeFor(i);
+    await this.scrollToElement(route, i);
+    const rect = await coreLiveRect(this.cdp, route.sessionId, i);
     if (rect === null) {
       throw new RedhandError("NOT_ATTACHED", `Element index ${i} no longer exists — take a new snapshot`);
     }
@@ -651,22 +890,43 @@ export class BrowserSession {
     // A page reassigning what index i points to (data-redhand-id games,
     // __redhand poisoning) gets surfaced instead of clicked.
     const snapEl = this.lastSnapshot.find((e) => e.index === i);
-    const liveTag = (await session_tagOf(this.cdp, this.sessionId, i)) ?? "";
+    const liveTag = (await session_tagOf(this.cdp, route.sessionId, i)) ?? "";
     if (snapEl && liveTag && liveTag !== snapEl.tag) {
       throw new RedhandError(
         "TAMPERING",
         `Element ${i} changed identity (snapshot tag <${snapEl.tag}>, live tag <${liveTag}>) — page may be tampering; take a new snapshot`,
       );
     }
-    const center: Point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const center: Point = {
+      x: rect.x + route.ox + rect.width / 2,
+      y: rect.y + route.oy + rect.height / 2,
+    };
     if (mode === "fast") {
       await this.dispatchMousePath([{ x: center.x, y: center.y, delayMs: 0 }]);
       return center;
     }
     const from: Point = this.cursor ?? { x: Math.max(center.x - 120, 5), y: Math.max(center.y - 90, 5) };
-    const path = mousePath(from, center, { rng: this.rng, overshootChance: mode === "ghost" ? 0.2 : 0.15 });
+    const path = mousePath(from, center, {
+      rng: this.rng,
+      overshootChance: Math.max(0, (mode === "ghost" ? 0.2 : 0.15) * this.persona.flamboyance),
+    });
     await this.dispatchMousePath(path);
     return center;
+  }
+
+  /**
+   * Scroll an indexed element into view through its own session, and for
+   * OOPiF frame elements also scroll the host <iframe> element into the
+   * parent viewport (the frame realm cannot reach window.frameElement
+   * across origins).
+   */
+  private async scrollToElement(route: { sessionId: string; ox: number; oy: number }, i: number): Promise<void> {
+    await coreScrollIntoView(this.cdp, route.sessionId, i);
+    const frame = this.frameIndexes.get(i);
+    if (frame === undefined || frame.ownerBackendId === null) return;
+    await this.cdp
+      .send("DOM.scrollIntoViewIfNeeded", { backendNodeId: frame.ownerBackendId }, { sessionId: frame.parentSessionId })
+      .catch(() => undefined);
   }
 
   /**
@@ -687,7 +947,8 @@ export class BrowserSession {
         throw err;
       }
       if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-      const dom = await coreDomClick(this.cdp, this.sessionId, index);
+      const route = this.routeFor(index);
+      const dom = await coreDomClick(this.cdp, route.sessionId, index);
       if (!dom.ok) {
         throw new RedhandError("PROTOCOL_ERROR", `DOM-level fallback click failed: ${dom.error ?? "unknown"}`, dom);
       }
@@ -710,9 +971,9 @@ export class BrowserSession {
   async type(index: number, text: string, mode: HumanizeMode = "natural"): Promise<{ chars: number }> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
     await this.moveTo(index, mode);
-    await coreFocusElement(this.cdp, this.sessionId, index);
+    await coreFocusElement(this.cdp, this.routeFor(index).sessionId, index);
     if (mode === "ghost") {
-      const steps = cadence(text, { typoProbability: 0.08, rng: this.rng });
+      const steps = cadence(text, { typoProbability: 0.08, rng: this.rng, delayScale: this.persona.delayScale });
       for (const step of steps) {
         await sleep(step.delayMs);
         if (step.kind === "char") {
@@ -760,22 +1021,27 @@ export class BrowserSession {
     void this.broadcastToast(`pressing ${parsed.key}`, `in: ${this.primaryTitle}`).catch(() => undefined);
   }
 
-  /** Scroll the page at the current cursor position. */
+  /** Scroll the page at the current cursor position — humanized: variable
+   *  wheel deltas in bursts with pauses, from the session persona. */
   async scroll(direction: "up" | "down", amount = 3): Promise<void> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    const deltaY = direction === "down" ? amount * 120 : -amount * 120;
     const at = this.cursor ?? { x: 400, y: 300 };
-    await this.cdp.send(
-      "Input.dispatchMouseEvent",
-      { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY },
-      { sessionId: this.sessionId },
-    );
+    const plan = wheelPlan(amount, { rng: this.rng, direction: direction === "down" ? 1 : -1 });
+    for (const step of plan) {
+      await sleep(Math.max(5, Math.round(step.delayMs * this.persona.wheelTempo)));
+      await this.cdp.send(
+        "Input.dispatchMouseEvent",
+        { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: step.deltaY },
+        { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
+      );
+    }
+    void this.broadcastToast(`scrolling ${direction}`, `in: ${this.primaryTitle}`).catch(() => undefined);
   }
 
   /** Select an option on an indexed <select>. */
   async select(index: number, value: string): Promise<boolean> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    return coreSelectOption(this.cdp, this.sessionId, index, value);
+    return coreSelectOption(this.cdp, this.routeFor(index).sessionId, index, value);
   }
 
   /**
@@ -902,6 +1168,81 @@ export class BrowserSession {
     await this.cdp.send("Input.insertText", { text }, { sessionId: this.sessionId });
   }
 
+  /**
+   * Upload local files into an indexed <input type=file>: the element is
+   * flagged executor-side (fresh data-redhand-id), located through the DOM
+   * domain in the element's OWN session (OOPiF frames included), and the
+   * files are assigned via DOM.setFileInputFiles — real files read by the
+   * browser itself, then input+change events fire for framework bindings.
+   */
+  async upload(index: number, paths: string[]): Promise<{ files: number; via: string }> {
+    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    const route = this.routeFor(index);
+    for (const p of paths) {
+      let stat: fs.Stats | null = null;
+      try {
+        stat = fs.statSync(p);
+      } catch {
+        throw new RedhandError("VALIDATION", `file not found: ${p}`, { index });
+      }
+      if (!stat.isFile()) {
+        throw new RedhandError("VALIDATION", `not a regular file: ${p}`, { index });
+      }
+    }
+    const marked = await coreMarkUpload(this.cdp, route.sessionId, index);
+    if (!marked.ok || marked.isFile !== true) {
+      throw new RedhandError("VALIDATION", marked.error ?? `index ${index} is not a file input`, { index });
+    }
+    const doc = await this.cdp.send("DOM.getDocument", {}, { sessionId: route.sessionId, schema: z.object({ root: z.object({ nodeId: z.number() }) }) });
+    const selector = `[data-redhand-id="${index}"]`;
+    const node = await this.cdp.send(
+      "DOM.querySelector",
+      { nodeId: doc.root.nodeId, selector },
+      { sessionId: route.sessionId, schema: domNodeSchema },
+    );
+    if (node.nodeId === 0) {
+      throw new RedhandError("NOT_ATTACHED", `element ${index} vanished — take a new snapshot`, { index });
+    }
+    await this.cdp.send("DOM.setFileInputFiles", { files: paths, nodeId: node.nodeId }, { sessionId: route.sessionId });
+    await coreFireChange(this.cdp, route.sessionId, index);
+    return { files: paths.length, via: route.sessionId === this.sessionId ? "top document" : "frame session" };
+  }
+
+  /**
+   * Fuzzy-resolve a text query to indexed element(s) — exact visible-text
+   * match first, then aria-label, prefix, substring. The top document and
+   * every pierced frame contribute; frame-local indexes translate back to
+   * merged indexes. Unique match returns the index; ambiguity lists options.
+   */
+  async resolveTarget(text: string): Promise<{ index: number; tag: string; text?: string; ariaLabel?: string } | { ambiguous: ResolveMatch[]; empty: true }> {
+    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    const matches: ResolveMatch[] = [];
+    const top = await coreResolveElements(this.cdp, this.sessionId, text);
+    matches.push(...top.matches);
+    for (const frame of this.frames.values()) {
+      try {
+        const result = await coreResolveElements(this.cdp, frame.sessionId, text);
+        for (const m of result.matches) {
+          const merged = frame.localToMerged.get(m.index);
+          if (merged !== undefined) {
+            matches.push({ ...m, index: merged });
+          }
+        }
+      } catch {
+        /* frame died mid-resolve — skip it */
+      }
+    }
+    if (matches.length === 0) {
+      throw new RedhandError("NOT_ATTACHED", `no element matches "${text}" — take a new snapshot`);
+    }
+    const best = matches[0] as ResolveMatch;
+    const ties = matches.filter((m) => m.score === best.score);
+    if (ties.length > 1) {
+      return { ambiguous: ties, empty: true };
+    }
+    return { index: best.index, tag: best.tag, text: best.text, ariaLabel: best.ariaLabel };
+  }
+
   /** Evaluate JS in the page; results are scrubbed for secret-shaped values. */
   async evaluate(expression: string): Promise<unknown> {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
@@ -920,7 +1261,11 @@ export class BrowserSession {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
     let clip: Rect | null = null;
     if (opts.clipElementIndex !== undefined) {
-      clip = await coreLiveRect(this.cdp, this.sessionId, opts.clipElementIndex);
+      const route = this.routeFor(opts.clipElementIndex);
+      clip = await coreLiveRect(this.cdp, route.sessionId, opts.clipElementIndex);
+      if (clip !== null && (route.ox !== 0 || route.oy !== 0)) {
+        clip = { x: clip.x + route.ox, y: clip.y + route.oy, width: clip.width, height: clip.height };
+      }
       if (clip === null) {
         throw new RedhandError("NOT_ATTACHED", `Element index ${opts.clipElementIndex} no longer exists — take a new snapshot`);
       }
@@ -1010,6 +1355,11 @@ export class BrowserSession {
       await this.cdp
         .evaluate(this.sessionId, "__redhand.hideOverlay()")
         .catch(() => undefined);
+      for (const frame of this.frames.values()) {
+        await this.cdp.detachFromTarget(frame.sessionId).catch(() => undefined);
+      }
+      this.frames.clear();
+      this.frameIndexes.clear();
       await this.cdp.detachFromTarget(this.sessionId);
       this.sessionId = null;
     }
