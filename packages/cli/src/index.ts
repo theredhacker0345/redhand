@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { RedhandError } from "@redhand/core";
 import { BrowserSession, main as serveMcp } from "redhand-mcp";
 import { parseArgs } from "./args.js";
 import { CLI_VERSION } from "./version.js";
@@ -100,13 +99,4 @@ export async function run(argv: string[]): Promise<void> {
       return;
     }
   }
-}
-
-const isMain = process.argv[1]?.endsWith("cli") === true || process.argv[1]?.includes("redhand") === true;
-if (isMain) {
-  run(process.argv.slice(2)).catch((err: unknown) => {
-    const message = err instanceof RedhandError ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err);
-    process.stderr.write(`redhand: ${message}\n`);
-    process.exit(1);
-  });
 }

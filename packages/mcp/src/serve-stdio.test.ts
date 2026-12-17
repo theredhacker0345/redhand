@@ -15,7 +15,7 @@ import { WebSocket } from "ws";
  * the same port fails loudly instead of logging a phantom hub.
  */
 
-const ENTRY = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+const ENTRY = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
 const TOKEN = "e2e0pairing0token0123456789abcdef0123";
 
 const children: ChildProcess[] = [];

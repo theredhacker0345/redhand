@@ -23,18 +23,31 @@ const alias = {
   "@redhand/executor": path.join(repoRoot, "packages/executor/src/index.ts"),
 };
 
-await build({
-  entryPoints: [path.join(pkgRoot, "src/index.ts")],
+const shared = {
   bundle: true,
   platform: "node",
   format: "esm",
   target: "node22",
-  outfile: path.join(pkgRoot, "dist/index.js"),
   minify: false,
   sourcemap: false,
   packages: "external",
   alias,
+};
+
+/* dist/index.js — library entry (imports have no side effects).
+   dist/bin.js  — executable entry (the npm bin; runs main unconditionally).
+   Keeping them apart removes the argv-sniffing heuristic entirely. */
+await build({
+  ...shared,
+  entryPoints: [path.join(pkgRoot, "src/index.ts")],
+  outfile: path.join(pkgRoot, "dist/index.js"),
+});
+
+await build({
+  ...shared,
+  entryPoints: [path.join(pkgRoot, "src/bin.ts")],
+  outfile: path.join(pkgRoot, "dist/bin.js"),
   banner: { js: "#!/usr/bin/env node" },
 });
 
-console.log("bundled dist/index.js — workspace sources inlined, npm deps external, unminified");
+console.log("bundled dist/index.js (library) + dist/bin.js (executable) — workspace sources inlined, npm deps external, unminified");

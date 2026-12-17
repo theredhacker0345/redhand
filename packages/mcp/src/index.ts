@@ -1,6 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { RedhandError } from "@redhand/core";
 import { BridgeHub, generatePairingToken } from "./bridge-hub.js";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
@@ -114,9 +113,8 @@ function shutdownAfterStdioClose(hub: BridgeHub | null): void {
 let mainStarted = false;
 
 export async function main(): Promise<void> {
-  // One serve per process: when this module is bundled into the CLI binary the
-  // `invokedDirectly` heuristic fires this import alongside the CLI's own
-  // serve call — a second hub bind would then crash a perfectly good one.
+  // One serve per process: importing this module twice in one program must
+  // not bind a second hub over a perfectly good one.
   if (mainStarted) return;
   mainStarted = true;
   const mode = (process.env["REDHAND_MODE"] === "cdp" ? "cdp" : "bridge") as "bridge" | "cdp";
@@ -140,18 +138,4 @@ export async function main(): Promise<void> {
   }
   await server.connect(new StdioServerTransport());
   process.stderr.write(`redhand MCP ready (stdio, ${mode} mode) — attach happens lazily on first tool call\n`);
-}
-
-const invokedDirectly = process.argv[1]?.includes("mcp");
-if (invokedDirectly) {
-  main().catch((err: unknown) => {
-    const message =
-      err instanceof RedhandError
-        ? `${err.code}: ${err.message}`
-        : err instanceof Error
-          ? err.message
-          : String(err);
-    process.stderr.write(`redhand fatal: ${message}\n`);
-    process.exit(1);
-  });
 }

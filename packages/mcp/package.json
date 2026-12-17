@@ -23,7 +23,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "redhand-mcp": "dist/index.js"
+    "redhand-mcp": "dist/bin.js"
   },
   "files": [
     "dist"

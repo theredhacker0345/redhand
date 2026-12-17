@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "redhand": "dist/index.js"
+    "redhand": "dist/redhand.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
