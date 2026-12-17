@@ -7,7 +7,7 @@
  * context via Runtime.evaluate or Page.addScriptToEvaluateOnNewDocument.
  */
 
-export const EXECUTOR_VERSION = "4.0.3";
+export const EXECUTOR_VERSION = "4.0.4";
 
 export const EXECUTOR_SOURCE = `
 (function () {
@@ -1278,7 +1278,7 @@ export const EXECUTOR_SOURCE = `
      the property non-configurable trips the tampered flag — the driver
      surfaces it instead of silently operating on forged data. */
   var API = {
-    version: '4.0.3',
+    version: '4.0.4',
     snapshot: snapshot,
     element: element,
     liveRect: liveRect,

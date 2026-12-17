@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.0.3-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.0.4-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -353,6 +353,11 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 
 <details>
 <summary><strong>v4.0.x — the hardening line</strong></summary>
+
+### v4.0.4
+Bugfix release — two capability gaps found by OperatorBench (the fixed, deterministic browser-operator benchmark; both fixes took the score from 15/18 to 17/18):
+- **Operable tab switching** — headless browsers never dispatch real input (mouse, wheel) to a background target, so `browser_scroll`/`browser_click`/`browser_type` on a tab reached via `browser_switch_tab` timed out after 8s. Attaching now activates the target; the tool docs say the attached tab is brought to front.
+- **Stable in-frame clicks** — the executor's `liveRect` composed coordinates from snapshot-time frame offsets; after `scrollIntoView` shifted a frame's scroll, clicks landed tens of pixels off target on nested-frame pages. The frame offset chain is now recomputed live at call time through the pierced frame owners (fallback to the snapshot-time offset when a link can't be resolved).
 
 ### v4.0.3
 Feature release — the loop gets bigger and safer:
