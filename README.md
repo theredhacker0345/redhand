@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.0.2-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.0.3-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -354,8 +354,15 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 <details>
 <summary><strong>v4.0.x — the hardening line</strong></summary>
 
-### v4.0.2
-Docs-only release: the npm package README was its own stale file (wrong tool count, missing the new tools, the GIF, and the pairing story) — rewritten, and published so npmjs.com shows the current truth. No code changes beyond the version bump.
+### v4.0.3
+Feature release — the loop gets bigger and safer:
+- **Cross-origin iframe piercing (OOPiF)** — every cross-origin frame gets its own CDP session (recursively, nested frames included); snapshots merge into one indexed view with composed coordinates; clicks/type/press ride top-level trusted input. Debug-port attach; the bridge keeps same-origin behavior and says so honestly.
+- **`browser_upload`** — real files into `<input type=file>` via `DOM.setFileInputFiles` (browser reads them from disk), checksum-verified server-side in OperatorBench; frames included.
+- **`browser_act`** — one-call act by visible text: fuzzy resolve (exact → aria → prefix → substring → placeholder), honest ambiguity (lists all tied candidates instead of guessing).
+- **Persistent pairing token** — the bridge hub stores its token in `~/.redhand/pairing-token` (0600); the extension pairs once, restarts cost nothing.
+- **Humanized scroll + session persona** — variable wheel bursts with pauses instead of machine-perfect jumps; one consistent typing tempo/dwell/flamboyance profile per session.
+- **`browser_snapshot({diffOnly})`** — incremental output for long sessions.
+- 18 → **20 tools**. Dockerfile/Glama: installs the pinned release from npm (pnpm deploy is incompatible with pnpm ≥ 10). the npm package README was its own stale file (wrong tool count, missing the new tools, the GIF, and the pairing story) — rewritten, and published so npmjs.com shows the current truth. No code changes beyond the version bump.
 
 ### v4.0.1
 
