@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { CdpClient } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
-import { BrowserSession } from "./session.js";
+import { BrowserSession, scrubSecrets, scrubUrl } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
 const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
@@ -228,6 +228,24 @@ describe("BrowserSession (fixture-driven)", () => {
   });
 });
 
+
+describe("secret scrubbing", () => {
+  it("scrubUrl masks credential query params but keeps innocent ones", () => {
+    expect(scrubUrl("https://x.local/cb?code=abc&state=xyz")).toBe("https://x.local/cb?code=abc&state=xyz");
+    expect(scrubUrl("https://x.local/cb?access_token=leak&sortkey=page3")).toBe("https://x.local/cb?access_token=%5BREDACTED%5D&sortkey=page3");
+    expect(scrubUrl("https://x.local/cb?api_key=leak&cachekey=keep")).toBe("https://x.local/cb?api_key=%5BREDACTED%5D&cachekey=keep");
+    expect(scrubUrl("https://x.local/cb?otp=123456&csrf=tok")).toBe("https://x.local/cb?otp=%5BREDACTED%5D&csrf=tok");
+  });
+
+  it("scrubSecrets masks known secret shapes and nothing else", () => {
+    expect(scrubSecrets("token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456 done")).toContain("[REDACTED]");
+    expect(scrubSecrets("key sk-ant-abcdefghijklmnopqrstuvwx done")).toContain("[REDACTED]");
+    expect(scrubSecrets("sk_live_ABCDEFGHIJKLMNOP1234 charged")).toContain("[REDACTED]");
+    expect(scrubSecrets("AWS AKIAIOSFODNN7EXAMPLE done")).toContain("[REDACTED]");
+    expect(scrubSecrets("Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig done")).toContain("[REDACTED]");
+    expect(scrubSecrets("plain value abc123")).toBe("plain value abc123");
+  });
+});
 describe("toolDefinitions", () => {
   it("exposes uniquely-named tools with descriptions and zod input schemas", () => {
     const tools = toolDefinitions();

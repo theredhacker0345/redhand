@@ -104,10 +104,12 @@ const downloadProgressSchema = z.object({
   totalBytes: z.number().optional(),
 });
 
-/** Credential-looking query parameter names — values get masked in URLs. */
-const CRED_PARAM = /(access_token|refresh_token|id_token|api[-_]?key|apikey|token|secret|client_secret|signature|sig|password|passwd|pwd|session[-_]?id|sessionid|sid|auth|jwt|nonce|key|credential|otp)$/i;
+/** Credential-looking query parameter names — values get masked in URLs.
+ *  Boundary-anchored so sortkey/cachekey survive and api_key/token/otp do
+ *  not; `key` alone is deliberately absent (sortkey, cachekey, pagekey). */
+const CRED_PARAM = /(^|[-_])(access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|apikey|secret|client[-_]?secret|signature|sig|password|passwd|pwd|session[-_]?id|sessionid|sid|auth|jwt|nonce|credential|csrf|otp|token)([-_]|$)/i;
 const SECRET_SHAPE =
-  /ghp_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]{8,})?|-----BEGIN [A-Z ]+-----[\s\S]{0,400}/g;
+  /ghp_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|pk_live_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]{8,})?|-----BEGIN [A-Z ]+-----[\s\S]{0,400}/g;
 
 /** Mask credential query params in a URL (display + ingestion). */
 export function scrubUrl(url: string): string {
