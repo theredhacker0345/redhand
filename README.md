@@ -12,7 +12,7 @@
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v4.0.0 — the security release. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL or a log line), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
+**Status: v4.0.0 — the security release. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -170,7 +170,7 @@ redhand setup
 3. Click the redhand-bridge icon, paste the pairing token (and, if your network blocks loopback WebSockets — VPN kill-switches do — set the **Hub host** to the machine's LAN IP and the **Hub port** if you changed `REDHAND_BRIDGE_PORT`), **Save & connect**.
 4. Done — the extension relays `chrome.debugger` to redhand over the hub. Your browser stays running; no debug-port relaunch, ever. After the first save the bridge maintains itself: a one-minute alarm wakes the extension worker and re-attaches it, so an idle gap never costs you a re-pairing.
 
-The hub binds `127.0.0.1` only and proves the token with a per-connection **HMAC challenge-response** — the token itself never crosses the wire, so nothing a log file captures can replay it. A wrong or missing answer is closed immediately.
+The hub binds `127.0.0.1` only and proves the token with a per-connection **HMAC challenge-response** — the token itself never crosses the wire and never appears in a URL, so a captured connection cannot be replayed. A wrong or missing answer is closed immediately. (The token is printed once to stderr for pairing — treat MCP client logs as sensitive, same as any secret you paste into a UI.)
 
 ### Environment variables
 
@@ -246,7 +246,7 @@ redhand/
 
 The hardening release — every fix below shipped with its own tests.
 
-- **Pairing is now challenge-response.** The hub sends a per-connection nonce; the extension and the agent answer `HMAC-SHA256(nonce, token)`, verified timing-safe. The pairing token **never appears in any URL or log line** — a captured stderr log or shell history line proves nothing. Wrong or missing answers close with 4401; an unanswered handshake times out. The extension computes the HMAC with WebCrypto; the agent rides a new generic `CdpClient` connection prelude (buffered frames replay after the handshake; `connect()` resolves only once it settles).
+- **Pairing is now challenge-response.** The hub sends a per-connection nonce; the extension and the agent answer `HMAC-SHA256(nonce, token)`, verified timing-safe. The pairing token **never appears in any URL** — a captured connection cannot be replayed, and a wrong or missing HMAC answer closes with 4401 (an unanswered handshake times out). The token is printed once to stderr for the popup; treat MCP client logs as sensitive. The extension computes the HMAC with WebCrypto; the agent rides a new generic `CdpClient` connection prelude (buffered frames replay after the handshake; `connect()` resolves only once it settles).
 - **The pairing token is generated from `crypto.randomBytes`**, not `Math.random`.
 - **Extension hardening:** the hub port is configurable in the popup (matches `REDHAND_BRIDGE_PORT` instead of being hardcoded to 9223), and a saved host/port change reconnects immediately.
 - **First attach targets the ACTIVE tab.** The bridge reports which tab is focused; `ensureAttached()` prefers it instead of grabbing whichever tab is first in the strip.

@@ -5,7 +5,7 @@
 | Surface | Trust model |
 |---|---|
 | MCP server | Binds **localhost only** (stdio = no socket at all). Remote HTTP transport is opt-in and phase-2. |
-| Pairing | The hub challenges every connection with a random nonce; peers answer HMAC-SHA256(nonce, token). The token never rides a URL or a log line — a captured log proves nothing. Wrong or missing answers are closed with 4401. |
+| Pairing | The hub challenges every connection with a random nonce; peers answer HMAC-SHA256(nonce, token). The token never rides a URL — a captured connection cannot be replayed. The token is printed once to stderr for the popup; treat MCP client logs as sensitive. Wrong or missing answers are closed with 4401. |
 | Tab attach | Per-tab, explicit, visible: Chrome shows the "started debugging" banner while `chrome.debugger` is attached. redhand never tries to hide it. |
 | Kill switch | `session.detach()` + extension "Detach current tab" button + closing the MCP process all sever control immediately. |
 

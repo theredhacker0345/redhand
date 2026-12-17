@@ -288,37 +288,24 @@ export class BridgeHub {
     if (role !== "extension" && role !== "agent") {
       return;
     }
-    /* Challenge-response: the hub sends a random nonce, the peer proves it
-       holds the pairing token by answering HMAC-SHA256(nonce, token). The
-       token itself never crosses the wire, so URLs and logs carry nothing
-       that can replay later. The challenge re-sends every second until the
-       peer answers: the server may fire it before the client has attached
-       its message listeners, so a lost first delivery heals itself. */
     const nonce = randomBytes(16).toString("hex");
-    const challengeFrame = JSON.stringify({ op: "challenge", nonce });
-    socket.send(challengeFrame);
     const authTimer = setTimeout(() => {
       this.pendingAuth.delete(socket);
       socket.close(4401, "handshake timed out");
     }, this.authTimeoutMs);
     this.pendingAuth.set(socket, authTimer);
     let authorized = false;
-    const retransmit = setInterval(() => {
-      if (!authorized && socket.readyState === socket.OPEN) {
-        socket.send(challengeFrame);
-      }
-    }, 1_000);
 
-    const verify = (data: string): boolean => {
+    /* Verify one hello against this connection's challenge; promote the
+       peer and acknowledge only on a timing-safe HMAC match. */
+    const verifyHello = (data: string): boolean => {
       const frame = inboundFrame(data);
       if (frame?.op !== "hello" || typeof frame.hmac !== "string") {
         return false;
       }
-      const expected = computeHubHmac(nonce, this.token);
       const got = Buffer.from(frame.hmac, "hex");
-      const want = Buffer.from(expected, "hex");
-      const ok = got.length === want.length && timingSafeEqual(got, want);
-      if (!ok) {
+      const want = Buffer.from(computeHubHmac(nonce, this.token), "hex");
+      if (got.length !== want.length || !timingSafeEqual(got, want)) {
         return false;
       }
       this.pendingAuth.delete(socket);
@@ -328,6 +315,20 @@ export class BridgeHub {
       socket.send(JSON.stringify({ op: "auth-ok" }));
       return true;
     };
+
+    /* Challenge-response: the hub sends a random nonce, the peer proves it
+       holds the pairing token by answering HMAC-SHA256(nonce, token). The
+       token itself never crosses the wire, so URLs and logs carry nothing
+       that can replay later. The challenge re-sends every second until the
+       peer answers: the server may fire it before the client has attached
+       its message listeners, so a lost first delivery heals itself. */
+    const challengeFrame = JSON.stringify({ op: "challenge", nonce });
+    socket.send(challengeFrame);
+    const retransmit = setInterval(() => {
+      if (!authorized && socket.readyState === socket.OPEN) {
+        socket.send(challengeFrame);
+      }
+    }, 1_000);
 
     socket.on("message", (data: unknown) => {
       if (authorized) {
@@ -340,7 +341,7 @@ export class BridgeHub {
       }
       /* Before the handshake completes, every frame is either the hello or
          garbage from an unauthenticated peer — drop both to the same path. */
-      if (!verify(String(data))) {
+      if (!verifyHello(String(data))) {
         socket.close(4401, "auth failed");
       }
     });
@@ -360,10 +361,13 @@ export class BridgeHub {
       socket.on("close", () => {
         if (this.extensionSocket === socket) {
           this.extensionSocket = null;
-        }
-        if (this.pingTimer !== null) {
-          clearInterval(this.pingTimer);
-          this.pingTimer = null;
+          /* Kill the keepalive only when the CURRENT extension closes — a
+             replaced (old) socket's close event must not orphan the new
+             peer's ping timer. */
+          if (this.pingTimer !== null) {
+            clearInterval(this.pingTimer);
+            this.pingTimer = null;
+          }
         }
       });
       // Keepalive: the MV3 service worker stays alive while the socket is

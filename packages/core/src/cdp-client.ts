@@ -176,50 +176,72 @@ export class CdpClient {
   }
 
   /** Buffer inbound frames while a connection prelude runs, then replay.
-   *  Resolves when the prelude settles; rejects when it fails. */
+   *  Resolves when the prelude settles; rejects when it fails — including
+   *  when the socket closes or errors mid-handshake (a hub that rejects
+   *  the token closes 4401 immediately; without this the prelude would
+   *  wait forever and connect() would hang). */
   private runPrelude(socket: SocketLike, prelude: NonNullable<CdpClientOptions["prelude"]>): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-    const buffered: string[] = [];
-    let settled = false;
-    let waiting: ((frame: string) => void) | null = null;
-    const transport: PreludeTransport = {
-      send: (frame) => socket.send(JSON.stringify(frame)),
-      receive: () =>
-        new Promise<string>((resolve) => {
-          const next = buffered.shift();
-          if (next !== undefined) {
-            resolve(next);
-          } else {
-            waiting = resolve;
-          }
-        }),
-    };
-    socket.onMessage((data) => {
-      if (settled) return;
-      if (waiting !== null) {
-        const resolveWaiting = waiting;
-        waiting = null;
-        resolveWaiting(data);
-        return;
-      }
-      if (buffered.length < 100) buffered.push(data);
-    });
-    prelude(transport)
-      .then(() => {
+      const buffered: string[] = [];
+      let settled = false;
+      let waiting: { resolve: (frame: string) => void; reject: (err: Error) => void } | null = null;
+      const settle = (err?: Error): void => {
         if (settled) return;
         settled = true;
-        this.bindNormal(socket);
-        for (const frame of buffered.splice(0)) this.handleMessage(frame);
-        resolve();
-      })
-      .catch((err: unknown) => {
-        settled = true;
-        this.handleClose(
-          new RedhandError("SOCKET_CLOSED", `connection prelude failed: ${err instanceof Error ? err.message : String(err)}`, err),
-        );
-        socket.close();
-        reject(err instanceof Error ? err : new Error(String(err)));
+        const pending = waiting;
+        waiting = null;
+        if (pending) {
+          pending.reject(err ?? new Error("connection closed during the handshake"));
+        }
+        if (err !== undefined) {
+          this.handleClose(new RedhandError("SOCKET_CLOSED", `connection prelude failed: ${err.message}`, err));
+          socket.close();
+          reject(err);
+        } else {
+          this.bindNormal(socket);
+          for (const frame of buffered.splice(0)) this.handleMessage(frame);
+          resolve();
+        }
+      };
+      const transport: PreludeTransport = {
+        send: (frame) => socket.send(JSON.stringify(frame)),
+        receive: () =>
+          new Promise<string>((resolve, fail) => {
+            const next = buffered.shift();
+            if (next !== undefined) {
+              resolve(next);
+              return;
+            }
+            waiting = { resolve, reject: fail };
+          }),
+      };
+      socket.onMessage((data) => {
+        if (settled) return;
+        if (waiting !== null) {
+          const pending = waiting;
+          waiting = null;
+          pending.resolve(data);
+          return;
+        }
+        if (buffered.length < 100) buffered.push(data);
       });
+      /* Close/error handlers live here, not only in bindNormal: the peer
+         may die before the prelude finishes, and the prelude's receive()
+         has to learn about it. BindNormal's later handlers coexist —
+         handleClose is idempotent. */
+      socket.onClose(() => {
+        if (!settled) {
+          settle(new Error("connection closed during the handshake"));
+        }
+      });
+      socket.onError((err: Error) => {
+        if (!settled) {
+          settle(new Error(`socket error during the handshake: ${err.message}`));
+        }
+      });
+      prelude(transport)
+        .then(() => settle())
+        .catch((err: unknown) => settle(err instanceof Error ? err : new Error(String(err))));
     });
   }
 

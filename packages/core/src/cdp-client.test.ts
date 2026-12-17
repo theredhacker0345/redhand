@@ -43,6 +43,11 @@ class FakeSocket implements SocketLike {
   inbound(fixture: object): void {
     this.messageHandler?.(JSON.stringify(fixture));
   }
+
+  /** Simulate a peer going away (fires the close handler). */
+  triggerClose(): void {
+    this.closeHandler?.();
+  }
 }
 
 const echoReply: (frame: Record<string, unknown>) => string = (frame) =>
@@ -91,6 +96,26 @@ describe("CdpClient connection prelude", () => {
       },
     });
     await new Promise((r) => setTimeout(r, 10));
+    expect(closed).toBe(true);
+  });
+
+  it("a socket close mid-handshake rejects the pending receive and settles the prelude", async () => {
+    const socket = new FakeSocket();
+    let closed = false;
+    socket.close = () => {
+      closed = true;
+    };
+    CdpClient.fromSocket(socket, {
+      prelude: async (t) => {
+        await t.receive(); // first frame ok
+        await t.receive(); // waits forever — the socket then closes
+      },
+    });
+    socket.inbound({ op: "challenge", nonce: "n1" });
+    await new Promise((r) => setTimeout(r, 10));
+    socket.triggerClose();
+    await new Promise((r) => setTimeout(r, 10));
+    // the client closed its own transport (it learns the handshake died)
     expect(closed).toBe(true);
   });
 });

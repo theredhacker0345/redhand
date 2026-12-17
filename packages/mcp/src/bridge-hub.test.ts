@@ -97,6 +97,37 @@ afterAll(() => {
 });
 
 describe("BridgeHub relay", () => {
+
+  it("handles a late hello — a re-sent challenge does not fail a correct token", async () => {
+    const lateHub = new BridgeHub({ port: 0, token: "late-token", authTimeoutMs: 10_000 });
+    await lateHub.start();
+    try {
+      const latePort = Number(lateHub.extensionUrl.match(/:(\d+)/)?.[1] ?? 0);
+      const agentPromise = CdpClient.connect(`ws://127.0.0.1:${latePort}/?role=agent`, {
+        prelude: hubHandshakePrelude("late-token"),
+      });
+      // answer the challenge 1.5s late — the hub retransmits at 1s, so the
+      // retransmit lands AFTER the hello; the prelude must skip it
+      const challenge = new Promise<string>((resolve) => {
+        const probe = new WebSocket(`ws://127.0.0.1:${latePort}/?role=agent`);
+        probe.on("message", (d) => {
+          const msg = JSON.parse(String(d));
+          if (msg.op === "challenge") {
+            setTimeout(() => {
+              probe.send(JSON.stringify({ op: "hello", role: "agent", hmac: computeHubHmac(msg.nonce, "late-token") }));
+              resolve("answered");
+            }, 1_500);
+          }
+        });
+        setTimeout(() => probe.close(), 4_000);
+      });
+      expect(await challenge).toBe("answered");
+      await agentPromise;
+      expect(lateHub.agentConnected).toBe(true);
+    } finally {
+      lateHub.close();
+    }
+  }, 15_000);
   it("closes a peer that cannot prove the pairing token (wrong HMAC)", async () => {
     const authHub = new BridgeHub({ port: 0, token: "auth-token", authTimeoutMs: 2_000 });
     await authHub.start();

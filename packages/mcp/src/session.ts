@@ -107,9 +107,9 @@ const downloadProgressSchema = z.object({
 /** Credential-looking query parameter names — values get masked in URLs.
  *  Boundary-anchored so sortkey/cachekey survive and api_key/token/otp do
  *  not; `key` alone is deliberately absent (sortkey, cachekey, pagekey). */
-const CRED_PARAM = /(^|[-_])(access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|apikey|secret|client[-_]?secret|signature|sig|password|passwd|pwd|session[-_]?id|sessionid|sid|auth|jwt|nonce|credential|csrf|otp|token)([-_]|$)/i;
+const CRED_PARAM = /(^|[-_])(access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|apikey|secret|client[-_]?secret|signature|sig|password|passwd|pwd|session[-_]?id|sessionid|sid|auth|auth[-_]?token|user[-_]?token|authorization|jsessionid|jwt|nonce|credential|csrf|otp|token)([-_]|$)/i;
 const SECRET_SHAPE =
-  /ghp_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|pk_live_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]{8,})?|-----BEGIN [A-Z ]+-----[\s\S]{0,400}/g;
+  /ghp_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|pk_live_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]{8,})?|-----BEGIN [A-Z ]+-----[\s\S]{0,400}/g;
 
 /** Mask credential query params in a URL (display + ingestion). */
 export function scrubUrl(url: string): string {
@@ -147,9 +147,19 @@ export function hubHandshakePrelude(token: string): (transport: PreludeTransport
       throw new RedhandError("VALIDATION", "hub did not send a handshake challenge");
     }
     transport.send({ op: "hello", role: "agent", hmac: computeHubHmac(challenge.nonce, token) });
-    const ack = authOkFrameSchema.parse(JSON.parse(await transport.receive()));
-    if (ack.op !== "auth-ok") {
-      throw new RedhandError("VALIDATION", "hub rejected the pairing token");
+    /* The hub re-sends the same challenge every second until it PROCESSES
+       the hello — a delayed hello can see a retransmit land right after
+       it. Wait for auth-ok, skipping re-sent challenges; a close (4401
+       reject) surfaces as a prelude failure via the prelude's close
+       handling in core. */
+    for (;;) {
+      const ack = authOkFrameSchema.parse(JSON.parse(await transport.receive()));
+      if (ack.op === "auth-ok") {
+        return;
+      }
+      if (ack.op !== "challenge") {
+        throw new RedhandError("VALIDATION", "hub rejected the pairing token");
+      }
     }
   };
 }
@@ -208,6 +218,17 @@ export function parseKeySpec(spec: string): {
   }
   return { key, code, vk, modifiers, text };
 }
+
+/* Cross-tab toast styling — module constants keep broadcastToast under the
+   40-line function cap; the strings are static, never page-controlled. */
+const TOAST_STYLE =
+  "position:fixed;bottom:16px;right:16px;z-index:2147483647;display:flex;align-items:center;" +
+  "gap:9px;padding:9px 14px 9px 12px;border-radius:4px;border:1px solid rgba(255,59,78,.45);" +
+  "border-left:3px solid #FF3B4E;box-shadow:0 8px 28px rgba(0,0,0,.55);pointer-events:none;" +
+  "max-width:400px;opacity:0;transform:translateY(8px);" +
+  "transition:opacity .25s ease,transform .25s ease;background:rgba(11,14,20,.92);color:#E6E9EF;" +
+  "font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px";
+const TOAST_PULSE_STYLE = "width:8px;height:8px;border-radius:50%;background:#FF3B4E;flex:0 0 auto";
 
 const MAX_NETWORK_BUFFER = 1000;
 const MAX_CONSOLE_BUFFER = 1000;
@@ -381,15 +402,9 @@ export class BrowserSession {
       `var r=document.body||document.documentElement;if(!r)return;` +
       `var T='redhand-tab-toast';var el=document.getElementById(T);` +
       `if(!el){el=document.createElement('div');el.id=T;` +
-      `el.setAttribute('style','position:fixed;bottom:16px;right:16px;z-index:2147483647;` +
-      `display:flex;align-items:center;gap:9px;padding:9px 14px 9px 12px;` +
-      `border-radius:4px;border:1px solid rgba(255,59,78,.45);border-left:3px solid #FF3B4E;` +
-      `box-shadow:0 8px 28px rgba(0,0,0,.55);pointer-events:none;max-width:400px;` +
-      `opacity:0;transform:translateY(8px);transition:opacity .25s ease,transform .25s ease;` +
-      `background:rgba(11,14,20,.92);color:#E6E9EF;font-family:ui-monospace,Menlo,Consolas,monospace;` +
-      `font-size:11.5px');` +
+      `el.setAttribute('style','${TOAST_STYLE}');` +
       `var p=document.createElement('span');` +
-      `p.setAttribute('style','width:8px;height:8px;border-radius:50%;background:#FF3B4E;flex:0 0 auto');` +
+      `p.setAttribute('style','${TOAST_PULSE_STYLE}');` +
       `var b=document.createElement('div');` +
       `var t1=document.createElement('div');t1.className='rh-t1';` +
       `var t2=document.createElement('div');t2.className='rh-t2';` +
@@ -913,7 +928,17 @@ export class BrowserSession {
     if (opts.highlightIndex !== undefined) {
       await coreHighlight(this.cdp, this.sessionId, opts.highlightIndex).catch(() => undefined);
     }
-    await this.cdp.evaluate(this.sessionId, "__redhand.maskSecrets()").catch(() => undefined);
+    /* Fail closed: if masking cannot be applied, refuse to capture rather
+       than ship a screenshot that may carry credential pixels. */
+    try {
+      await this.cdp.evaluate(this.sessionId, "__redhand.maskSecrets()");
+    } catch (err) {
+      throw new RedhandError(
+        "PROTOCOL_ERROR",
+        "could not apply screenshot secret masking — refusing to capture an unmasked frame",
+        err instanceof Error ? { cause: err.message } : undefined,
+      );
+    }
     try {
       const params: Record<string, unknown> = { format: "png" };
       if (clip !== null) {
