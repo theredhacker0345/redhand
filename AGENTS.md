@@ -59,3 +59,16 @@ Per-package scripts live in each `packages/*/package.json` and are invoked via t
   ```
 - Coverage floors (CI fails below): core 85% lines · mcp 85% · executor 90% · humanize 80% · cli 60%. Bridge is manual-only (MV3 SW needs a real browser).
 - Coverage pragmas (`/* v8 ignore start/stop */`) are allowed only on paths exercised by `@integration` tests, and must say which.
+
+## Release discipline
+
+- **No releases for small things.** Version bumps, tags and npm publishes are for
+  real user-facing value (features, fixes, security changes) — not for copy edits,
+  badges, or cosmetic README tweaks. Accumulate doc-only changes and ship them with
+  the next real release.
+- **Before publishing, check what publishing actually affects**: npm renders the
+  README from `packages/mcp/README.md` (not the repo root), and only refreshes it
+  on a publish; tags trigger the release workflow (binaries + bridge zip); a forced
+  tag re-point rebuilds the release. Verify registry propagation before claiming a
+  release is visible (`npm view redhand-mcp dist-tags.latest`).
+- **Ask before publishing when the change is not exactly what was asked for.**
