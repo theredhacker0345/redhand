@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>redhand — the agent's hand inside your browser</title>
+<meta name="description" content="Production-operator-grade browser control for AI agents over your real browser — element-index addressing, humanized input, secret redaction. 32ms snapshots, 18 MCP tools, 3 dependencies.">
+<meta property="og:title" content="redhand — the agent's hand inside your browser">
+<meta property="og:description" content="Element-index browser control for AI agents over your real browser. 32ms snapshots, humanized input, secret redaction.">
+<meta property="og:type" content="website">
+<link rel="icon" href="assets/icon.png" type="image/png">
+<style>
+/* ============ tokens ============ */
+:root{
+  --bg:#0B0E14; --panel:rgba(11,14,20,.92); --line:rgba(255,59,78,.45);
+  --red:#FF3B4E; --text:#E6E9EF; --dim:#8B93A5; --glass:blur(10px);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:var(--sans)}
+html{scroll-behavior:auto}
+body{overflow-x:hidden}
+::selection{background:rgba(255,59,78,.35)}
+a{color:inherit}
+code,.mono{font-family:var(--mono)}
+section{position:relative}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--red);margin:0 0 14px}
+h2{font-size:clamp(28px,4.5vw,44px);line-height:1.1;letter-spacing:-.02em;margin:0 0 18px;font-weight:700}
+h3{font-size:18px;margin:0 0 8px;font-weight:650}
+p.lead{color:var(--dim);font-size:17px;line-height:1.65;max-width:640px;margin:0}
+.glass{background:var(--panel);backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass);
+  border:1px solid rgba(255,255,255,.08);border-left:3px solid var(--red);border-radius:6px;
+  box-shadow:0 8px 28px rgba(0,0,0,.55)}
+.reveal{opacity:0;transform:translateY(26px)}
+.reveal.in{opacity:1;transform:none;transition:opacity .7s cubic-bezier(.22,.61,.36,1),transform .7s cubic-bezier(.22,.61,.36,1)}
+@media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}}
+.badge{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:4px;
+  border:1px solid rgba(255,255,255,.1);font-family:var(--mono);font-size:12px;color:var(--dim)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--red);flex:0 0 auto;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:4px;font-weight:600;
+  font-size:15px;text-decoration:none;border:1px solid rgba(255,59,78,.45);color:#fff;
+  background:linear-gradient(180deg,rgba(255,59,78,.9),rgba(255,59,78,.75));box-shadow:0 6px 22px rgba(255,59,78,.25);transition:transform .15s ease,box-shadow .15s ease}
+.btn:hover{transform:translateY(-2px);box-shadow:0 10px 30px rgba(255,59,78,.35)}
+.btn.ghost{background:transparent;box-shadow:none}
+.btn.ghost:hover{background:rgba(255,59,78,.08)}
+
+/* ============ hero ============ */
+#hero{height:100svh;position:sticky;top:0;overflow:hidden}
+#gl{position:absolute;inset:0;z-index:0}
+#hero .vignette{position:absolute;inset:0;z-index:1;background:radial-gradient(ellipse at 50% 38%,transparent 0%,rgba(11,14,20,.35) 58%,#0B0E14 100%);pointer-events:none}
+#hero .inner{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 24px}
+#hero h1{font-size:clamp(38px,7.2vw,86px);line-height:1.02;letter-spacing:-.03em;margin:0 0 18px;font-weight:800}
+#hero h1 .accent{color:var(--red)}
+#hero .tag{color:var(--dim);font-size:clamp(15px,2vw,19px);max-width:620px;line-height:1.6;margin:0 0 30px}
+#hero .cta{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;margin-bottom:26px}
+#hero .stats{display:flex;gap:26px;flex-wrap:wrap;justify-content:center;font-family:var(--mono);font-size:12.5px;color:var(--dim)}
+#hero .stats b{color:var(--text);font-weight:600}
+#hero .scrollhint{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);z-index:2;
+  font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase;display:flex;flex-direction:column;align-items:center;gap:8px}
+#hero .scrollhint .bar{width:1px;height:34px;background:linear-gradient(var(--red),transparent);animation:drip 1.6s ease-in-out infinite}
+@keyframes drip{0%{transform:scaleY(0);transform-origin:top}55%{transform:scaleY(1);transform-origin:top}56%{transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
+.nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;justify-content:space-between;
+  padding:14px 24px;background:linear-gradient(rgba(11,14,20,.85),rgba(11,14,20,0));backdrop-filter:blur(6px)}
+.nav .brand{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-weight:700;letter-spacing:.06em;color:#fff;text-decoration:none}
+.nav .brand img{width:22px;height:22px;border-radius:4px}
+.nav .links{display:flex;gap:20px;font-size:13.5px}
+.nav .links a{color:var(--dim);text-decoration:none;transition:color .15s}
+.nav .links a:hover{color:#fff}
+@media (max-width:720px){.nav .links{display:none}}
+
+/* ============ scrollytelling loop ============ */
+#loop{height:320svh}
+#loop .pin{position:sticky;top:0;height:100svh;display:flex;align-items:center;overflow:hidden}
+#loop .bgtext{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-family:var(--mono);
+  font-size:clamp(90px,18vw,220px);font-weight:800;color:transparent;-webkit-text-stroke:1px rgba(255,59,78,.16);
+  white-space:nowrap;pointer-events:none;user-select:none}
+#loop .frame{position:relative;z-index:2;width:min(880px,92vw);margin:0 auto;padding:34px}
+#loop .term{font-family:var(--mono);font-size:clamp(12px,1.6vw,15.5px);line-height:1.75;color:var(--text)}
+#loop .term .dim{color:var(--dim)}
+#loop .term .red{color:var(--red)}
+#loop .term .ok{color:#7CFFB2}
+#loop .step{opacity:.18;transition:opacity .5s ease,transform .5s ease;transform:translateY(8px)}
+#loop .step.on{opacity:1;transform:none}
+#loop .cursor-fx{position:fixed;z-index:60;width:20px;height:20px;pointer-events:none;transform:translate(-100px,-100px);transition:transform .06s linear;opacity:0}
+#loop .cursor-fx.on{opacity:1}
+#loop .cursor-fx svg{filter:drop-shadow(0 1px 6px rgba(255,59,78,.7))}
+.ripple{position:fixed;z-index:59;width:30px;height:30px;border:2px solid var(--red);border-radius:50%;pointer-events:none;
+  transform:translate(-50%,-50%);animation:rip .45s ease-out forwards}
+@keyframes rip{to{transform:translate(-50%,-50%) scale(2.4);opacity:0}}
+
+/* ============ sections ============ */
+.sect{padding:110px 0}
+.sect-head{margin-bottom:44px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+@media (max-width:860px){.grid3{grid-template-columns:1fr}.grid2{grid-template-columns:1fr}}
+.card{padding:22px}
+.card p{color:var(--dim);font-size:14.5px;line-height:1.65;margin:0}
+.card .tag{font-family:var(--mono);font-size:11px;letter-spacing:.18em;color:var(--red);text-transform:uppercase;display:block;margin-bottom:10px}
+
+/* video */
+#video .frame{position:relative;overflow:hidden;border-radius:8px;border:1px solid rgba(255,255,78,.0);
+  border:1px solid rgba(255,255,255,.09);box-shadow:0 30px 80px rgba(0,0,0,.6);background:#000}
+#video video{display:block;width:100%;height:auto}
+#video .caption{display:flex;justify-content:space-between;gap:16px;padding:14px 4px 0;color:var(--dim);font-family:var(--mono);font-size:12px}
+
+/* marquee */
+.marquee{overflow:hidden;border-top:1px solid rgba(255,255,255,.07);border-bottom:1px solid rgba(255,255,255,.07);padding:18px 0}
+.marquee .track{display:flex;gap:34px;width:max-content;animation:scrollx 36s linear infinite;font-family:var(--mono);font-size:13.5px;color:var(--dim)}
+.marquee .track span b{color:var(--text);font-weight:500}
+@keyframes scrollx{to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){.marquee .track{animation:none;flex-wrap:wrap;width:auto}}
+
+/* performance numbers */
+.nums{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+@media (max-width:860px){.nums{grid-template-columns:repeat(2,1fr)}}
+.num{padding:26px 22px;text-align:left}
+.num .v{font-size:clamp(30px,4vw,44px);font-weight:800;letter-spacing:-.02em;color:#fff}
+.num .v small{font-size:.45em;color:var(--dim);font-weight:600}
+.num .k{color:var(--dim);font-size:13px;margin-top:8px;font-family:var(--mono)}
+
+/* table */
+.tablewrap{overflow-x:auto;border:1px solid rgba(255,255,255,.08);border-radius:6px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:640px;background:rgba(11,14,20,.6)}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid rgba(255,255,255,.06)}
+th{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+td:first-child{color:var(--text);font-weight:550}
+tr:last-child td{border-bottom:none}
+.yes{color:#7CFFB2}.part{color:#FFD37C}.no{color:#FF6B6B}
+
+/* install */
+#install .panel{padding:34px}
+#install pre{background:#080B10;border:1px solid rgba(255,255,255,.08);border-radius:6px;padding:16px 18px;
+  font-family:var(--mono);font-size:13.5px;color:#D7DEE8;overflow-x:auto;margin:0 0 16px}
+#install .btns{display:flex;gap:14px;flex-wrap:wrap}
+
+/* footer */
+footer{border-top:1px solid rgba(255,255,255,.07);padding:44px 0 60px;color:var(--dim);font-size:13.5px}
+footer .cols{display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap}
+footer a{color:var(--text);text-decoration:none}
+footer a:hover{color:var(--red)}
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <a class="brand" href="#"><img src="assets/icon.png" alt="redhand"> redhand</a>
+  <div class="links">
+    <a href="#loop">How it works</a><a href="#tools">Tools</a><a href="#vs">Compare</a>
+    <a href="#perf">Speed</a><a href="#security">Security</a><a href="#install">Install</a>
+  </div>
+  <a class="btn ghost" style="padding:9px 16px;font-size:13px" href="https://github.com/theredhacker0345/redhand" target="_blank" rel="noopener">GitHub ↗</a>
+</nav>
+
+<!-- ================= HERO ================= -->
+<section id="hero">
+  <canvas id="gl" aria-hidden="true"></canvas>
+  <div class="vignette"></div>
+  <div class="inner">
+    <div class="badge" style="margin-bottom:26px"><span class="dot"></span><span>v4.0.2 — live on npm · zero telemetry · BSL 1.1</span></div>
+    <h1>The agent's hand<br>inside <span class="accent">your browser.</span></h1>
+    <p class="tag">Element-index control over the browser you already use — your sessions, your fingerprint,
+    trusted input that moves like a human. Raw CDP, 3 dependencies, nothing in the cloud.</p>
+    <div class="cta">
+      <a class="btn" href="#install">Get started <span class="mono" style="opacity:.8">npx redhand-mcp</span></a>
+      <a class="btn ghost" href="https://github.com/theredhacker0345/redhand" target="_blank" rel="noopener">Source & docs</a>
+    </div>
+    <div class="stats">
+      <span><b>32 ms</b> snapshots</span><span><b>18</b> tools</span>
+      <span><b>0</b> telemetry</span><span><b>1</b> line to install</span>
+    </div>
+  </div>
+  <div class="scrollhint"><span>scroll</span><span class="bar"></span></div>
+</section>
+
+<!-- ================= SCROLLYTELLING LOOP ================= -->
+<section id="loop" aria-label="The operator loop">
+  <div class="pin">
+    <div class="bgtext">SNAPSHOT&nbsp;&nbsp;ACT&nbsp;&nbsp;SEE</div>
+    <div class="frame glass">
+      <div class="term">
+        <div class="step" data-step="0">
+          <span class="dim">$ </span>browser_snapshot()<br>
+          <span class="dim">→</span> 1 &lt;button&gt; <span class="red">"Sign in"</span><br>
+          <span class="dim">&nbsp;&nbsp;</span> 2 &lt;input type="email"&gt; <span class="dim">placeholder="you@x.com"</span><br>
+          <span class="dim">&nbsp;&nbsp;</span> 3 &lt;input type="password"&gt; <span class="red">[REDACTED credential field]</span><br>
+          <span class="dim">&nbsp;&nbsp;══ 570 elements indexed in 32 ms — shadow DOM and iframes pierced ══</span>
+        </div>
+        <div class="step" data-step="1">
+          <span class="dim">$ </span>browser_type(2, "you@x.com") &nbsp;<span class="dim">→ typed 11 chars</span><br>
+          <span class="dim">$ </span>browser_type(3, "••••••••••", humanize="ghost") &nbsp;<span class="dim">→ 2 typos, self-corrected</span><br>
+          <span class="dim">$ </span>browser_click(1) &nbsp;<span class="dim">→ curve · dwell 240 ms · trusted press</span>
+        </div>
+        <div class="step" data-step="2">
+          <span class="ok">== STATE AFTER ==</span><br>
+          <span class="dim">diff:</span> +14 added, −1 removed, ~2 changed &nbsp;<span class="dim">url: /dashboard</span><br>
+          <span class="ok">== NETWORK (3 new requests) ==</span><br>
+          <span class="dim">POST</span> /api/session &nbsp;<span class="dim">POST</span> /api/user?api_key=<span class="red">[REDACTED]</span> &nbsp;<span class="dim">GET</span> /api/inbox
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="cursor-fx" id="cfx" aria-hidden="true">
+    <svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 2 L20 12 L12 13.5 L15.5 21 L13 22 L9.5 14.5 L4 19 Z" fill="#FF3B4E" stroke="#fff" stroke-width="1.1"/></svg>
+  </div>
+</section>
+
+<!-- ================= VIDEO ================= -->
+<section class="sect" id="video">
+  <div class="wrap">
+    <div class="sect-head reveal">
+      <p class="eyebrow">Watch it operate</p>
+      <h2>Ghost typing. Click ripples.<br>A banner that tells the truth.</h2>
+      <p class="lead">Cadence typing with typo-and-correct, a cursor tracing the agent's real path,
+      and a visibility banner on every operated tab — because an agent that hides itself isn't one you can trust.</p>
+    </div>
+    <div class="frame reveal">
+      <video id="promo" src="assets/redhand-promo.mp4" muted loop playsinline preload="metadata"></video>
+    </div>
+    <div class="caption reveal">
+      <span>docs/redhand-promo.mp4 — real browser capture, 2× DPI</span>
+      <span>19s · no narration</span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= FEATURES ================= -->
+<section class="sect" id="tools">
+  <div class="wrap">
+    <div class="sect-head reveal">
+      <p class="eyebrow">18 operator tools</p>
+      <h2>See, act, wait —<br>state after every action.</h2>
+      <p class="lead">Every mutating tool returns the fresh snapshot diff and the network it fired.
+      The agent closes decide → act → see in one round-trip. Errors are typed: <span class="mono">NOT_ATTACHED</span>,
+      <span class="mono">TAMPERING</span>, <span class="mono">VALIDATION</span>, <span class="mono">TIMEOUT</span>.</p>
+    </div>
+    <div class="marquee reveal">
+      <div class="track">
+        <span><b>browser_snapshot</b> pierced index</span><span><b>browser_click</b> trusted press</span>
+        <span><b>browser_type</b> cadence · bulk</span><span><b>browser_fill</b> many fields, one call</span>
+        <span><b>browser_extract</b> tables → JSON</span><span><b>browser_await</b> semantic waits</span>
+        <span><b>browser_press</b> ctrl+shift+t, f5</span><span><b>browser_scroll</b> at cursor</span>
+        <span><b>browser_select</b> change events</span><span><b>browser_hover</b> reveals menus</span>
+        <span><b>browser_evaluate</b> secret-scanned</span><span><b>browser_screenshot</b> masked pixels</span>
+        <span><b>browser_console</b> ring buffer</span><span><b>browser_network</b> scrubbed URLs</span>
+        <span><b>browser_downloads</b> lifecycle</span><span><b>browser_tabs</b> never steals yours</span>
+        <span><b>browser_switch_tab</b> explicit</span><span><b>browser_wait_settled</b> mutation-quiet</span>
+        <span><b>browser_snapshot</b> pierced index</span><span><b>browser_click</b> trusted press</span>
+        <span><b>browser_type</b> cadence · bulk</span><span><b>browser_fill</b> many fields, one call</span>
+        <span><b>browser_extract</b> tables → JSON</span><span><b>browser_await</b> semantic waits</span>
+        <span><b>browser_press</b> ctrl+shift+t, f5</span><span><b>browser_scroll</b> at cursor</span>
+        <span><b>browser_select</b> change events</span><span><b>browser_hover</b> reveals menus</span>
+        <span><b>browser_evaluate</b> secret-scanned</span><span><b>browser_screenshot</b> masked pixels</span>
+        <span><b>browser_console</b> ring buffer</span><span><b>browser_network</b> scrubbed URLs</span>
+        <span><b>browser_downloads</b> lifecycle</span><span><b>browser_tabs</b> never steals yours</span>
+        <span><b>browser_switch_tab</b> explicit</span><span><b>browser_wait_settled</b> mutation-quiet</span>
+      </div>
+    </div>
+    <div class="grid3" style="margin-top:16px">
+      <div class="card glass reveal"><span class="tag">Piercing</span><h3>Shadow DOM, open & closed</h3>
+        <p>An <span class="mono">attachShadow</span> patch installed at document start records every root the page creates — closed roots included — plus same-origin iframes with composed coordinates. Cross-origin frames are skipped safely and counted.</p></div>
+      <div class="card glass reveal"><span class="tag">Humanize</span><h3>Input that moves like a hand</h3>
+        <p>Bézier curves with Fitts-law timing, 150–400 ms pre-click dwell, overshoot-and-correct, cadence typing with QWERTY-neighbor typos. A dial: <span class="mono">ghost</span> / <span class="mono">natural</span> / <span class="mono">fast</span>.</p></div>
+      <div class="card glass reveal"><span class="tag">Redaction</span><h3>Type into secrets, never read them</h3>
+        <p>Credential values leave the page redacted — labels stay so the agent can operate. Screenshots mask credential fields and secret-shaped rendered text; network URLs scrub tokens.</p></div>
+      <div class="card glass reveal"><span class="tag">Tamper</span><h3>Hostile pages surface, not click</h3>
+        <p>The executor installs non-writable and checks element identity on every action. Locked or poisoned pages raise typed <span class="mono">TAMPERING</span> errors instead of silent mis-clicks.</p></div>
+      <div class="card glass reveal"><span class="tag">Visibility</span><h3>You always know</h3>
+        <p>Operating banner on the driven tab, a red cursor tracing the real path, click ripples, and a toast on the tab you're looking at. Detach is instant, always.</p></div>
+      <div class="card glass reveal"><span class="tag">Zero cloud</span><h3>Local-only, 3 dependencies</h3>
+        <p>One local server over stdio, a loopback hub, and your browser. <span class="mono">ws</span>, <span class="mono">zod</span>, MCP SDK — lockfile-pinned, audit-gated. Nothing phones home.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PERFORMANCE ================= -->
+<section class="sect" id="perf">
+  <div class="wrap">
+    <div class="sect-head reveal">
+      <p class="eyebrow">Measured, not marketed</p>
+      <h2>Speed where it counts.<br>Slowness where it's the point.</h2>
+    </div>
+    <div class="nums">
+      <div class="num glass reveal"><div class="v"><span data-count="32">0</span><small> ms</small></div><div class="k">element snapshot, p50 — 570 elements, pierced</div></div>
+      <div class="num glass reveal"><div class="v"><span data-count="6">0</span><small> ms</small></div><div class="k">JS evaluate roundtrip over CDP</div></div>
+      <div class="num glass reveal"><div class="v"><span data-count="1118">0</span><small> ms</small></div><div class="k">humanized click — deliberately slow; that's the anti-detection</div></div>
+      <div class="num glass reveal"><div class="v"><span data-count="0">0</span><small> phoned home, ever</small></div><div class="k">telemetry — local-only by construction</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= COMPARISON ================= -->
+<section class="sect" id="vs">
+  <div class="wrap">
+    <div class="sect-head reveal">
+      <p class="eyebrow">The field</p>
+      <h2>Everyone has an ingredient.<br>Nobody has the combination.</h2>
+    </div>
+    <div class="tablewrap reveal">
+      <table>
+        <thead><tr><th>Capability</th><th>redhand</th><th>Playwright MCP</th><th>Browser MCP</th><th>stealth-browser-mcp</th><th>browser-use</th><th>ghost-cursor</th></tr></thead>
+        <tbody>
+          <tr><td>Your real browser + sessions</td><td class="yes">✅</td><td class="part">via extension</td><td class="yes">✅</td><td class="yes">✅</td><td class="part">fresh/cloud</td><td class="no">❌</td></tr>
+          <tr><td>Attach to running browser</td><td class="yes">✅ bridge</td><td class="yes">✅</td><td class="yes">✅</td><td class="part">🟡</td><td class="no">❌</td><td class="no">❌</td></tr>
+          <tr><td>Element-index precision API</td><td class="yes">✅ core</td><td class="part">a11y refs</td><td class="part">basic</td><td class="part">🟡</td><td class="yes">✅</td><td class="no">❌</td></tr>
+          <tr><td>Shadow DOM + iframe piercing</td><td class="yes">✅ open + closed</td><td class="part">🟡</td><td class="no">❌</td><td class="no">❌</td><td class="part">🟡</td><td class="no">❌</td></tr>
+          <tr><td>State-after every action</td><td class="yes">✅</td><td class="no">❌</td><td class="no">❌</td><td class="no">❌</td><td class="part">🟡</td><td class="no">❌</td></tr>
+          <tr><td>Humanized mouse + typing</td><td class="yes">✅ first-class</td><td class="no">❌</td><td class="no">❌</td><td class="no">❌</td><td class="no">❌</td><td class="part">mouse only</td></tr>
+          <tr><td>Network + console + downloads</td><td class="yes">✅ scrubbed</td><td class="part">🟡</td><td class="no">❌</td><td class="part">🟡</td><td class="part">🟡</td><td class="no">❌</td></tr>
+          <tr><td>Security-research workflow</td><td class="yes">✅ the niche</td><td class="no">❌</td><td class="no">❌</td><td class="part">scraping</td><td class="no">❌</td><td class="no">❌</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================= SECURITY ================= -->
+<section class="sect" id="security">
+  <div class="wrap">
+    <div class="sect-head reveal">
+      <p class="eyebrow">Security model</p>
+      <h2>Deliberately visible.<br>Deliberately local.</h2>
+    </div>
+    <div class="grid2">
+      <div class="card glass reveal"><span class="tag">Pairing</span><h3>HMAC challenge-response</h3>
+        <p>The hub challenges every connection with a fresh nonce; the extension and agent answer <span class="mono">HMAC-SHA256(nonce, token)</span>. The token never appears in a URL or a log line — a captured connection proves nothing.</p></div>
+      <div class="card glass reveal"><span class="tag">Trust</span><h3>The banner is the contract</h3>
+        <p>Chrome shows its debugging banner while attached; redhand adds its own operating banner, cursor and toasts. Attach deliberately, per tab. Detach kills control instantly.</p></div>
+      <div class="card glass reveal"><span class="tag">Redaction</span><h3>Secrets never reach the model</h3>
+        <p>Passwords, tokens, PEM blocks and long opaque blobs are redacted at the page layer — before they can enter any context. Screenshots mask pixels. You can type into secrets; you can't read them.</p></div>
+      <div class="card glass reveal"><span class="tag">Launcher</span><h3>The honest warning</h3>
+        <p>The optional launcher starts your profile with <span class="mono">--remote-debugging-port</span> — an unauthenticated local surface. Prefer the bridge; close the launcher browser when the job is done.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= INSTALL ================= -->
+<section class="sect" id="install">
+  <div class="wrap">
+    <div class="panel glass reveal">
+      <p class="eyebrow">One line</p>
+      <h2 style="margin-bottom:22px">Give your agent<br>the hand.</h2>
+      <pre>npx redhand-mcp</pre>
+      <p class="lead" style="margin-bottom:22px;font-size:15px">No Node? Grab the standalone binary from the
+      <a href="https://github.com/theredhacker0345/redhand/releases/latest" target="_blank" rel="noopener" style="color:var(--red)">release page</a>.
+      The bridge extension ships in the same release — load it once, paste the token, and it keeps itself alive.</p>
+      <div class="btns">
+        <a class="btn" id="btn-vscode" href="#" target="_blank" rel="noopener">Install in VS Code</a>
+        <a class="btn ghost" id="btn-cursor" href="#" target="_blank" rel="noopener">Install in Cursor</a>
+        <a class="btn ghost" href="https://www.npmjs.com/package/redhand-mcp" target="_blank" rel="noopener">npm ↗</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap cols">
+    <div>
+      <div class="mono" style="color:#fff;font-weight:700;margin-bottom:8px">redhand</div>
+      <p style="margin:0;max-width:420px">Production-operator-grade browser control for AI agents. BSL 1.1 — free for individuals, security research and bug bounty; converts to Apache 2.0 in 2030.</p>
+    </div>
+    <div>
+      <p style="margin:0 0 6px"><a href="https://github.com/theredhacker0345/redhand" target="_blank" rel="noopener">GitHub ↗</a></p>
+      <p style="margin:0 0 6px"><a href="https://www.npmjs.com/package/redhand-mcp" target="_blank" rel="noopener">npm ↗</a></p>
+      <p style="margin:0 0 6px"><a href="https://github.com/theredhacker0345/redhand/releases/latest" target="_blank" rel="noopener">Releases ↗</a></p>
+      <p style="margin:0"><a href="https://github.com/theredhacker0345/redhand/blob/main/skills/redhand/SKILL.md" target="_blank" rel="noopener">Agent skill ↗</a></p>
+    </div>
+    <div>
+      <p style="margin:0 0 6px">Security: ubaid0345@proton.me</p>
+      <p style="margin:0 0 6px">Licensing: ubaid0345@proton.me</p>
+      <p style="margin:0">© 2026 theredhacker0345</p>
+    </div>
+  </div>
+</footer>
+
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="https://unpkg.com/lenis@1.1.14/dist/lenis.min.js"></script>
+<script type="module">
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const MOBILE = matchMedia("(max-width: 720px)").matches;
+
+/* ---------- one clock: Lenis + ScrollTrigger ---------- */
+if (!REDUCED) {
+  const lenis = new Lenis({ lerp: 0.09, smoothWheel: true });
+  lenis.on("scroll", ScrollTrigger.update);
+  gsap.ticker.add((t) => lenis.raf(t * 1000));
+  gsap.ticker.lagSmoothing(0);
+}
+
+/* ---------- reveals ---------- */
+const io = new IntersectionObserver((es) => {
+  for (const e of es) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+}, { threshold: 0.18 });
+document.querySelectorAll(".reveal").forEach((el, i) => {
+  el.style.transitionDelay = `${(i % 3) * 60}ms`;
+  io.observe(el);
+});
+
+/* ---------- counters ---------- */
+const cio = new IntersectionObserver((es) => {
+  for (const e of es) {
+    if (!e.isIntersecting) continue;
+    const el = e.target, target = Number(el.dataset.count);
+    cio.unobserve(el);
+    if (REDUCED || target === 0) { el.textContent = target.toLocaleString(); continue; }
+    const t0 = performance.now();
+    const tick = (t) => {
+      const p = Math.min((t - t0) / 1200, 1), eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(target * eased).toLocaleString();
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+}, { threshold: 0.6 });
+document.querySelectorAll("[data-count]").forEach((el) => cio.observe(el));
+
+/* ---------- scrollytelling: the operator loop ---------- */
+const steps = document.querySelectorAll("#loop .step");
+const cfx = document.getElementById("cfx");
+let beatDone = [false, false, false];
+function rippleAt(x, y) {
+  const r = document.createElement("div");
+  r.className = "ripple";
+  r.style.left = x + "px"; r.style.top = y + "px";
+  document.body.appendChild(r);
+  setTimeout(() => r.remove(), 500);
+}
+function resetBeats() { beatDone = beatDone.map(() => false); }
+ScrollTrigger.create({
+  trigger: "#loop", start: "top top", end: "bottom bottom", scrub: true,
+  onUpdate: (self) => {
+    const p = self.progress;
+    const active = Math.min(2, Math.floor(p * 3.2));
+    steps.forEach((el, i) => el.classList.toggle("on", i <= active && p > 0.04));
+    if (REDUCED) return;
+    const frame = document.querySelector("#loop .frame").getBoundingClientRect();
+    if (p > 0.12 && !beatDone[0]) {
+      beatDone[0] = true;
+      cfx.classList.add("on");
+      const x = frame.left + frame.width * 0.32, y = frame.top + frame.height * 0.35;
+      cfx.style.transform = `translate(${x}px, ${y}px)`;
+      setTimeout(() => rippleAt(x + 10, y + 10), 350);
+    }
+    if (p > 0.45 && !beatDone[1]) {
+      beatDone[1] = true;
+      const x = frame.left + frame.width * 0.55, y = frame.top + frame.height * 0.62;
+      cfx.style.transform = `translate(${x}px, ${y}px)`;
+      setTimeout(() => rippleAt(x + 10, y + 10), 300);
+    }
+    if (p < 0.06 && beatDone[0]) { beatDone = [false, false, false]; cfx.classList.remove("on"); }
+  },
+});
+
+/* ---------- video: play only while visible ---------- */
+const promo = document.getElementById("promo");
+const vio = new IntersectionObserver((es) => {
+  for (const e of es) {
+    if (e.isIntersecting && !REDUCED) promo.play().catch(() => {});
+    else promo.pause();
+  }
+}, { threshold: 0.35 });
+vio.observe(promo);
+
+/* ---------- WebGL field: the indexed element field ---------- */
+const canvas = document.getElementById("gl");
+if (!REDUCED && !MOBILE) {
+  import("three").then(async (THREE) => {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    const DPR = Math.min(devicePixelRatio, 2);
+    renderer.setPixelRatio(DPR);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 100);
+    camera.position.set(0, 0, 16);
+
+    /* indexed-element field: chips of light on a slow-drifting lattice */
+    const COUNT = MOBILE ? 400 : 1500;
+    const pos = new Float32Array(COUNT * 3), col = new Float32Array(COUNT * 3);
+    const red = new THREE.Color("#FF3B4E"), dim = new THREE.Color("#3A4150"), warm = new THREE.Color("#FFD37C");
+    for (let i = 0; i < COUNT; i++) {
+      const x = (Math.random() - 0.5) * 34, y = (Math.random() - 0.5) * 20, z = (Math.random() - 0.5) * 16;
+      pos.set([x, y, z], i * 3);
+      const c = Math.random() < 0.12 ? red : Math.random() < 0.06 ? warm : dim;
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    const points = new THREE.Points(geo, new THREE.PointsMaterial({
+      size: 0.09, vertexColors: true, transparent: true, opacity: 0.9,
+      sizeAttenuation: true, depthWrite: false,
+    }));
+    scene.add(points);
+
+    /* slow-drifting red wire torus — the "hand's orbit" */
+    const torus = new THREE.Mesh(
+      new THREE.TorusGeometry(6.2, 0.015, 8, 160),
+      new THREE.MeshBasicMaterial({ color: 0xff3b4e, transparent: true, opacity: 0.35 })
+    );
+    torus.rotation.x = Math.PI * 0.42;
+    scene.add(torus);
+
+    let mx = 0, my = 0, sx = 0, sy = 0;
+    addEventListener("pointermove", (e) => {
+      mx = (e.clientX / innerWidth - 0.5) * 2;
+      my = (e.clientY / innerHeight - 0.5) * 2;
+    }, { passive: true });
+
+    function resize() {
+      renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+      camera.aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
+      camera.updateProjectionMatrix();
+    }
+    addEventListener("resize", resize); resize();
+
+    let visible = true, scrollY = 0;
+    new IntersectionObserver((es) => { visible = es[0].isIntersecting; }, { threshold: 0 }).observe(canvas);
+    addEventListener("scroll", () => { scrollY = window.scrollY; }, { passive: true });
+
+    const clock = new THREE.Clock();
+    function frame() {
+      requestAnimationFrame(frame);
+      if (!visible) return;
+      const t = clock.getElapsedTime();
+      points.rotation.y = t * 0.03 + scrollY * 0.0004;
+      points.rotation.x = my * 0.06;
+      torus.rotation.z = t * 0.05 + scrollY * 0.0009;
+      torus.rotation.x = Math.PI * 0.42 + my * 0.1;
+      camera.position.x += (mx * 0.7 - camera.position.x) * 0.03;
+      camera.position.y += (-my * 0.45 - camera.position.y) * 0.03;
+      camera.lookAt(0, 0, 0);
+      renderer.render(scene, camera);
+    }
+    frame();
+  }).catch(() => { /* WebGL unavailable — the DOM hero stands alone */ });
+}
+
+/* ---------- install deep links ---------- */
+const cfg = JSON.stringify({ name: "redhand", command: "npx", args: ["redhand-mcp"] });
+document.getElementById("btn-vscode").href =
+  "https://insiders.vscode.dev/redirect?url=" + encodeURIComponent("vscode:mcp/install?" + encodeURIComponent(cfg));
+document.getElementById("btn-cursor").href =
+  "https://cursor.com/en/install-mcp?name=redhand&config=" + btoa('{"command":"npx redhand-mcp"}');
+</script>
+</body>
+</html>
