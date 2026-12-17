@@ -6,13 +6,13 @@
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
 
 ![ci](https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg)
-![release](https://img.shields.io/badge/release-v4.0.1-FF3B4E)
+![release](https://img.shields.io/badge/release-v4.0.2-FF3B4E)
 ![npm](https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm)
 ![npm downloads](https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads)
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v4.0.1 — the security release, shipping: the promo as a GIF that renders on GitHub/npm/Glama, the bridge extension packaged as a release zip, pairing guidance in the agent skill (the agent asks the user and walks them through), and a quickstart that says plainly what npx already covers. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
+**Status: v4.0.2 — the security release, shipping: the promo as a GIF that renders on GitHub/npm/Glama, the bridge extension packaged as a release zip, pairing guidance in the agent skill (the agent asks the user and walks them through), and a quickstart that says plainly what npx already covers. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -245,6 +245,10 @@ redhand/
 - While attached, the controlling agent can read the attached tab's DOM — same trust level as handing the agent the page yourself. Attach deliberately.
 
 ---
+
+## What's new in v4.0.2
+
+Docs-only release: the npm package README was its own stale file (wrong tool count, missing the new tools, the GIF, and the pairing story) — rewritten, and published so npmjs.com shows the current truth. No code changes beyond the version bump.
 
 ## What's new in v4.0.1
 
