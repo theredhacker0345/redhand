@@ -425,6 +425,11 @@ export class BrowserSession {
   async attachToTab(targetId: string): Promise<void> {
     this.sessionId = await this.cdp.attachToTarget(targetId);
     this.primaryTargetId = targetId;
+    /* Headless browsers never dispatch real input (mouse, wheel) to a
+       background target — the events time out. Activation makes the
+       attached tab the operated one, which matches what an operator
+       switching tabs expects. */
+    await this.cdp.send("Target.activateTarget", { targetId }).catch(() => undefined);
     const tabs = await this.tabs();
     this.primaryTitle = tabs.find((t) => t.targetId === targetId)?.title?.slice(0, 48) ?? "a tab";
     await this.cdp.send("Page.enable", {}, { sessionId: this.sessionId });

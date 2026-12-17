@@ -361,6 +361,8 @@ export const EXECUTOR_SOURCE = `
   var annotated = [];
   /* Same-origin frame documents discovered by the latest walk. */
   var frameDocs = [];
+  /* Pierced frame owners: { doc, el } pairs for live offset recomputation. */
+  var frameOwners = [];
   /* Element→offset registry entries from the latest walk (composed rects). */
   var walkOffsets = [];
   var piercing = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
@@ -420,6 +422,13 @@ export const EXECUTOR_SOURCE = `
 
   function rememberFrameDoc(doc) {
     if (frameDocs.indexOf(doc) === -1) { frameDocs.push(doc); }
+  }
+
+  function rememberFrameOwner(doc, el) {
+    for (var i = 0; i < frameOwners.length; i++) {
+      if (frameOwners[i].doc === doc) { return; }
+    }
+    frameOwners.push({ doc: doc, el: el });
   }
 
   /* Top document + live shadow roots + discovered same-origin frame docs. */
@@ -540,6 +549,7 @@ export const EXECUTOR_SOURCE = `
     }
     piercing.sameOriginFrames = piercing.sameOriginFrames + 1;
     rememberFrameDoc(doc);
+    rememberFrameOwner(doc, el);
     var r = el.getBoundingClientRect();
     var childOffset = { x: offset.x + r.left, y: offset.y + r.top };
     walkContainer(doc, childOffset, depth + 1, { inShadow: 0, inFrame: 1 }, out);
@@ -564,6 +574,7 @@ export const EXECUTOR_SOURCE = `
     piercing.crossOriginFramesSkipped = 0;
     walkOffsets = [];
     frameDocs = [];
+    frameOwners = [];
     var root = document.body || document.documentElement;
     if (root) {
       walkContainer(root, { x: 0, y: 0 }, 0, { inShadow: 0, inFrame: 0 }, out);
@@ -740,6 +751,31 @@ export const EXECUTOR_SOURCE = `
     return registry[n] || null;
   }
 
+  /* Fresh viewport offset for an element that lives inside same-origin
+     frames: the snapshot-time walk offsets go stale the moment any scroll
+     position changes, so click/type coordinates must recompute the frame
+     chain at call time. The chain resolves through the frame owners the
+     last snapshot pierced; an unresolvable link falls back to the
+     snapshot-time offset. Cross-origin frames never reach here — the
+     executor only registers elements it could pierce. */
+  function freshFrameOffset(el, fallback) {
+    var ox = 0;
+    var oy = 0;
+    var doc = el.ownerDocument;
+    while (doc && doc !== document) {
+      var owner = null;
+      for (var k = 0; k < frameOwners.length; k++) {
+        if (frameOwners[k].doc === doc) { owner = frameOwners[k].el; break; }
+      }
+      if (!owner) { return fallback || { x: 0, y: 0 }; }
+      var r = owner.getBoundingClientRect();
+      ox = ox + r.left;
+      oy = oy + r.top;
+      doc = owner.ownerDocument;
+    }
+    return { x: ox, y: oy };
+  }
+
   function liveRect(i) {
     var el = element(i);
     if (!el) { return { rect: null }; }
@@ -749,7 +785,7 @@ export const EXECUTOR_SOURCE = `
     if (el.isConnected === false) { return { rect: null }; }
     var r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) { return { rect: null }; }
-    var off = offsets[i] || { x: 0, y: 0 };
+    var off = freshFrameOffset(el, offsets[i]);
     return { rect: {
       x: Math.round((r.left + off.x) * 100) / 100,
       y: Math.round((r.top + off.y) * 100) / 100,

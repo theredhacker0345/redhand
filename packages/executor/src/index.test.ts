@@ -450,6 +450,26 @@ describe("executor piercing — same-origin iframes", () => {
     const idx = Number(framed?.["index"]);
     expect(api().liveRect(idx).rect).toEqual({ x: 15, y: 26, width: 100, height: 30 });
   });
+
+  it("liveRect recomputes the frame chain live when frameElement resolves", () => {
+    setupWindow(`<button id="top" data-x="0">top</button>`);
+    const frameDoc = document.implementation.createHTMLDocument();
+    frameDoc.body.innerHTML = `<button id="framed" data-x="5" data-y="6">framed action</button>`;
+    if (frameDoc.defaultView) {
+      installRectPatch(frameDoc.defaultView as Window);
+    }
+    const iframe = fakeFrame(frameDoc, "10", "20");
+    api().snapshot();
+    const framed = api().snapshot().elements.find((e) => e["text"] === "framed action");
+    const idx = Number(framed?.["index"]);
+    expect(api().liveRect(idx).rect).toEqual({ x: 15, y: 26, width: 100, height: 30 });
+    /* The frame moves after the snapshot (a scroll shift relayouts it):
+       the stale snapshot-time offset would keep reporting (15,26); the
+       live chain must follow the frame to its new position. */
+    iframe.setAttribute("data-x", "50");
+    iframe.setAttribute("data-y", "60");
+    expect(api().liveRect(idx).rect).toEqual({ x: 55, y: 66, width: 100, height: 30 });
+  });
 });
 
 describe("executor domClick (occluded-tab fallback)", () => {

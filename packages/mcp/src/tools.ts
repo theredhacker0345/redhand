@@ -417,7 +417,7 @@ export function toolDefinitions(): ToolDefinition[] {
     {
       name: "browser_switch_tab",
       description:
-        "Attach the operator to a different page tab by target id (from browser_tabs). All subsequent snapshot/click/type actions run in the newly attached tab; the previous tab's overlay is left intact. Background operation: the newly attached tab does NOT need focus — the user can keep working in another tab while you operate. Returns the new tab's state-after.",
+        "Attach the operator to a different page tab by target id (from browser_tabs). All subsequent snapshot/click/type actions run in the newly attached tab; the previous tab's overlay is left intact. The attached tab is brought to front — headless browsers drop input for background tabs, so operating requires the tab to be the active one. Returns the new tab's state-after.",
       inputSchema: {
         targetId: z.string().min(1).describe("Target id from browser_tabs"),
       },
