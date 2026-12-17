@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { BrowserSession, main as serveMcp } from "redhand-mcp";
 import { parseArgs } from "./args.js";
 import { CLI_VERSION } from "./version.js";
@@ -40,14 +41,29 @@ const SETUP_STEPS = `redhand setup — one-time setup
 The launcher shortcut launches your browser with the debug port enabled.
 Re-run "redhand setup --create-shortcut" to (re)create it.`;
 
+/** PowerShell single-quoted string: the only safe delimiter — an embedded
+ *  apostrophe doubles (''), nothing else is special inside it. */
+function psQuote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
 function createWindowsShortcut(browserPath: string, shortcutPath: string, port: number): void {
-  const ps = [
-    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('" + shortcutPath + "')",
-    "$s.TargetPath = '" + browserPath + "'",
-    "$s.Arguments = '--remote-debugging-port=" + port + "'",
+  /* Refuse to build a shortcut for a browser that is not installed — the
+     debug port is a powerful surface and a dead link makes it worse. */
+  if (!existsSync(browserPath)) {
+    process.stderr.write(`shortcut not created: browser not found at ${browserPath}\n`);
+    return;
+  }
+  const script = [
+    `$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psQuote(shortcutPath)})`,
+    `$s.TargetPath = ${psQuote(browserPath)}`,
+    `$s.Arguments = '--remote-debugging-port=${port}'`,
     "$s.Save()",
   ].join("; ");
-  execFile("powershell", ["-NoProfile", "-Command", ps], (err) => {
+  /* -EncodedCommand passes the script base64/UTF-16LE: no shell or PowerShell
+     parsing layer between us and the script, so quoting cannot break. */
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  execFile("powershell", ["-NoProfile", "-EncodedCommand", encoded], (err) => {
     if (err !== null) {
       process.stderr.write(`shortcut creation failed: ${err.message}\n`);
       return;
