@@ -24,6 +24,8 @@ interface HubMessage {
   tabId?: number;
   method?: string;
   params?: Record<string, unknown>;
+  /** Handshake challenge nonce (hub → extension). */
+  nonce?: string;
 }
 
 interface DebugTarget {
@@ -126,11 +128,31 @@ chrome.debugger.onDetach.addListener((source) => {
  *  reports). Host defaults to loopback; set hubHost to the machine's LAN IP
  *  when a VPN kill-switch blocks Brave's loopback sockets. */
 async function hubUrl(): Promise<string | null> {
-  const stored = await chrome.storage.local.get(["hubToken", "hubHost"]);
+  const stored = await chrome.storage.local.get(["hubToken", "hubHost", "hubPort"]);
   const token = typeof stored.hubToken === "string" ? stored.hubToken.trim() : "";
   if (token === "") return null;
   const host = typeof stored.hubHost === "string" && stored.hubHost.trim() !== "" ? stored.hubHost.trim() : "127.0.0.1";
-  return `ws://${host}:9223/?role=extension&token=${encodeURIComponent(token)}`;
+  const port = typeof stored.hubPort === "number" && stored.hubPort > 0 ? stored.hubPort : 9223;
+  /* Token-free URL on purpose: this worker answers the hub's challenge with
+     HMAC-SHA256(nonce, token) — the secret never appears in a URL. The port
+     is configurable to match REDHAND_BRIDGE_PORT on the server. */
+  return `ws://${host}:${port}/?role=extension`;
+}
+
+/** Answer the hub's challenge: HMAC-SHA256(nonce, token) as lowercase hex —
+ *  byte-identical to the hub's computeHubHmac. */
+async function answerChallenge(nonce: string): Promise<void> {
+  const stored = await chrome.storage.local.get(["hubToken"]);
+  const token = typeof stored.hubToken === "string" ? stored.hubToken.trim() : "";
+  if (token === "") {
+    ws?.close(4402, "no token");
+    return;
+  }
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(nonce));
+  const hmac = Array.from(new Uint8Array(signature), (b) => b.toString(16).padStart(2, "0")).join("");
+  post({ op: "hello", role: "extension", hmac });
 }
 
 async function connectLoop(): Promise<void> {
@@ -140,12 +162,15 @@ async function connectLoop(): Promise<void> {
   const socket = new WebSocket(url);
   ws = socket;
   socket.onopen = () => {
-    post({ op: "hello-ack", version: 1 });
     startPing();
   };
   socket.onmessage = (ev) => {
     try {
       const msg = JSON.parse(String(ev.data)) as HubMessage;
+      if (msg.op === "challenge" && typeof msg.nonce === "string") {
+        void answerChallenge(msg.nonce);
+        return;
+      }
       void handleHubMessage(msg);
     } catch {
       // non-JSON frame — drop
@@ -181,12 +206,13 @@ function scheduleReconnect(): void {
   }, 3000);
 }
 
-// A freshly saved pairing token (or hub host) takes effect immediately.
+// A freshly saved pairing token (or hub host/port) takes effect immediately.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   const tokenChange = changes["hubToken"];
   const hostChange = changes["hubHost"];
-  if (tokenChange === undefined && hostChange === undefined) return;
+  const portChange = changes["hubPort"];
+  if (tokenChange === undefined && hostChange === undefined && portChange === undefined) return;
   if (tokenChange !== undefined && (typeof tokenChange.newValue !== "string" || tokenChange.newValue.trim() === "")) return;
   if (ws !== null) {
     ws.close();

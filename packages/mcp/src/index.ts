@@ -5,8 +5,9 @@ import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
 export { BrowserSession, type HumanizeMode, type NetworkEntry, type ConsoleEntry, type DownloadEntry } from "./session.js";
+export { hubHandshakePrelude } from "./session.js";
 export { toolDefinitions, type ToolDefinition, type ToolResultContent } from "./tools.js";
-export { BridgeHub, generatePairingToken, type BridgeHubOptions, type BridgeHubTab } from "./bridge-hub.js";
+export { BridgeHub, computeHubHmac, generatePairingToken, type BridgeHubOptions, type BridgeHubTab } from "./bridge-hub.js";
 
 export interface RedhandServerOptions {
   /**
@@ -67,7 +68,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
           "bridge extension not connected — load the redhand-bridge extension and paste the pairing token (see redhand setup)",
         );
       }
-      state.session = await BrowserSession.connect({ wsUrl: hub.agentUrl });
+      state.session = await BrowserSession.connect({ wsUrl: hub.agentUrl, token: hub.pairingToken });
     }
     return state.session;
   };
@@ -126,6 +127,9 @@ export async function main(): Promise<void> {
     // Bind BEFORE announcing. v0.2.0 logged "listening" here without ever
     // calling hub.start(), so the extension got connection-refused (issue #1).
     await hub.start();
+    /* The pairing token is printed on its own line — never inside a URL,
+       so nothing that captures stderr (MCP client logs) learns the secret
+       embedded anywhere it can replay. */
     process.stderr.write(
       `redhand bridge hub listening on ${hub.extensionUrl}\n` +
         `pairing token: ${hub.pairingToken}\n` +

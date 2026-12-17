@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { computeHubHmac } from "./bridge-hub.js";
 
 /**
  * Serve-process regression for GitHub issue #1: run the BUILT server exactly
@@ -75,18 +76,36 @@ describe("serve process lifecycle", () => {
     const serve = spawnServe("0");
     const match = await waitForStderr(
       serve.read,
-      /listening on (ws:\/\/127\.0\.0\.1:\d+\/\?role=extension&token=\S+)/,
+      /listening on (ws:\/\/127\.0\.0\.1:\d+\/\?role=extension)/,
     );
     const url = match[1] ?? "";
-    expect(url).toContain(`token=${TOKEN}`);
-    // The exact dial the bridge extension performs once the token is pasted.
+    // The token is printed on its own line, never inside a URL.
+    expect(url).not.toContain("token=");
+    expect(serve.read()).toMatch(new RegExp(`pairing token: ${TOKEN}`));
+    // The exact dial the bridge extension performs once the token is pasted:
+    // connect → answer the HMAC challenge → the hub keeps the socket.
     const dial = new WebSocket(url);
     await new Promise<void>((resolve, reject) => {
       dial.once("open", () => resolve());
-      dial.once("unexpected-response", () => reject(new Error("hub refused the tokened extension dial")));
+      dial.once("unexpected-response", () => reject(new Error("hub refused the extension dial")));
       dial.once("error", reject);
     });
-    expect(dial.readyState).toBe(WebSocket.OPEN);
+    const authed = new Promise<void>((resolve, reject) => {
+      dial.on("message", (data) => {
+        const msg = JSON.parse(String(data)) as { op?: string; nonce?: string };
+        if (msg.op === "challenge" && typeof msg.nonce === "string") {
+          dial.send(JSON.stringify({ op: "hello", role: "extension", hmac: computeHubHmac(msg.nonce, TOKEN) }));
+        }
+        if (msg.op === "auth-ok") {
+          resolve();
+        }
+        if (msg.op === undefined) {
+          reject(new Error("hub closed mid-handshake"));
+        }
+      });
+      dial.once("close", (code: number) => reject(new Error(`hub closed with ${code}`)));
+    });
+    await authed;
     dial.close();
 
     // Lifecycle: stdin EOF is a clean, explicit shutdown (exit 0, logged).
@@ -95,24 +114,32 @@ describe("serve process lifecycle", () => {
     expect(serve.read()).toContain("stdio closed");
   }, 30_000);
 
-  it("refuses a dial without the pairing token", async () => {
+  it("closes a peer that cannot prove the pairing token", async () => {
     const serve = spawnServe("0");
-    const match = await waitForStderr(serve.read, /listening on (ws:\/\/127\.0\.0\.1:\d+\/\?role=extension&token=\S+)/);
-    const bad = new WebSocket(`${match[1]?.replace(/token=.*/, "")}token=`);
-    // verifyClient rejection aborts the HTTP upgrade, never a close frame.
-    const refused = new Promise<void>((resolve) => {
-      bad.once("unexpected-response", () => resolve());
+    const match = await waitForStderr(serve.read, /listening on (ws:\/\/127\.0\.0\.1:\d+\/\?role=extension)/);
+    const bad = new WebSocket(`${match[1]}`);
+    // The hub challenges; a garbage HMAC gets the socket closed with 4401.
+    await new Promise<void>((resolve) => {
+      bad.once("open", () => resolve());
       bad.once("error", () => resolve());
     });
-    await refused;
-    expect(bad.readyState).not.toBe(WebSocket.OPEN);
+    bad.on("message", (data) => {
+      const msg = JSON.parse(String(data)) as { op?: string; nonce?: string };
+      if (msg.op === "challenge") {
+        bad.send(JSON.stringify({ op: "hello", role: "extension", hmac: "deadbeef" }));
+      }
+    });
+    const closed = new Promise<number>((resolve) => {
+      bad.once("close", (code: number) => resolve(code));
+    });
+    expect(await closed).toBe(4401);
     bad.terminate();
     serve.child.kill();
   }, 30_000);
 
   it("a second instance on the same port fails loudly, the first keeps serving", async () => {
     const first = spawnServe("0");
-    const match = await waitForStderr(first.read, /listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+    const match = await waitForStderr(first.read, /listening on ws:\/\/127\.0\.0\.1:(\d+)\/\?role=extension/);
     const port = match[1] ?? "";
     const second = spawnServe(port);
     expect(await exitWithin(second.child)).not.toBe(0);
@@ -120,7 +147,7 @@ describe("serve process lifecycle", () => {
     expect(secondStderr).toContain("BIND_FAILED");
     expect(secondStderr).toContain("already in use");
     // The first instance survives the collision — its hub is still there.
-    const dial = new WebSocket(`ws://127.0.0.1:${port}/?role=extension&token=${TOKEN}`);
+    const dial = new WebSocket(`ws://127.0.0.1:${port}/?role=extension`);
     await new Promise<void>((resolve, reject) => {
       dial.once("open", () => resolve());
       dial.once("unexpected-response", () => reject(new Error("the first hub died in the collision")));

@@ -27,6 +27,8 @@ import {
   type TargetInfo,
 } from "@redhand/core";
 import { Rng, cadence, dwell, mousePath, type Point } from "@redhand/humanize";
+import { computeHubHmac } from "./bridge-hub.js";
+import type { PreludeTransport } from "@redhand/core";
 
 /**
  * BrowserSession — one attached tab of the user's real browser.
@@ -125,6 +127,29 @@ export function scrubUrl(url: string): string {
 /** Replace secret-shaped values in any text bound for the LLM context. */
 export function scrubSecrets(text: string): string {
   return text.replace(SECRET_SHAPE, "[REDACTED]");
+}
+
+const challengeFrameSchema = z.object({ op: z.string(), nonce: z.string() });
+const authOkFrameSchema = z.object({ op: z.string() });
+
+/**
+ * The agent side of the bridge hub's HMAC handshake: the hub sends
+ * {op:"challenge", nonce}, the agent answers {op:"hello", role:"agent",
+ * hmac}, the hub acknowledges with {op:"auth-ok"}. Exported for tests and
+ * for any embedding that dials the hub directly over CdpClient.
+ */
+export function hubHandshakePrelude(token: string): (transport: PreludeTransport) => Promise<void> {
+  return async (transport) => {
+    const challenge = challengeFrameSchema.parse(JSON.parse(await transport.receive()));
+    if (challenge.op !== "challenge") {
+      throw new RedhandError("VALIDATION", "hub did not send a handshake challenge");
+    }
+    transport.send({ op: "hello", role: "agent", hmac: computeHubHmac(challenge.nonce, token) });
+    const ack = authOkFrameSchema.parse(JSON.parse(await transport.receive()));
+    if (ack.op !== "auth-ok") {
+      throw new RedhandError("VALIDATION", "hub rejected the pairing token");
+    }
+  };
 }
 
 const KEY_CODES: Record<string, { key: string; code: string; vk: number }> = {
@@ -237,12 +262,15 @@ export class BrowserSession {
     return new BrowserSession(cdp, options);
   }
 
-  /** Discover the local CDP endpoint and connect. Attachment is lazy: the
-   *  first tab-scoped tool attaches (see ensureAttached), so pure tab
-   *  management (listing, switching) never grabs a tab the user is using. */
-  static async connect(opts: { port?: number; host?: string; wsUrl?: string } = {}): Promise<BrowserSession> {
+/** Discover the local CDP endpoint and connect. Attachment is lazy: the
+ *  first tab-scoped tool attaches (see ensureAttached), so pure tab
+ *  management (listing, switching) never grabs a tab the user is using.
+ *  `token` opts into the bridge hub's HMAC challenge-response: the hub
+ *  challenges, the agent answers, then CDP traffic flows — the token never
+ *  rides a URL. */
+  static async connect(opts: { port?: number; host?: string; wsUrl?: string; token?: string } = {}): Promise<BrowserSession> {
     const wsUrl = opts.wsUrl ?? (await CdpClient.discover(opts.port ?? 9222, opts.host ?? "127.0.0.1")).wsUrl;
-    const cdp = await CdpClient.connect(wsUrl);
+    const cdp = await CdpClient.connect(wsUrl, opts.token ? { prelude: hubHandshakePrelude(opts.token) } : {});
     return new BrowserSession(cdp);
   }
 

@@ -1,4 +1,4 @@
-export { CdpClient, type CdpClientOptions, type CdpSendOptions, type EventBinding } from "./cdp-client.js";
+export { CdpClient, type CdpClientOptions, type CdpSendOptions, type PreludeTransport, type EventBinding } from "./cdp-client.js";
 export { adaptWsSocket, type SocketLike } from "./socket.js";
 export { RedhandError, assertOk, type RedhandErrorCode, type RedhandErrorShape } from "./errors.js";
 export {

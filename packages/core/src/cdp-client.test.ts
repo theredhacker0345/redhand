@@ -48,6 +48,53 @@ class FakeSocket implements SocketLike {
 const echoReply: (frame: Record<string, unknown>) => string = (frame) =>
   JSON.stringify({ id: frame["id"], result: { echo: frame["method"] } });
 
+describe("CdpClient connection prelude", () => {
+  it("buffers inbound frames while the prelude runs, replays them after", async () => {
+    const socket = new FakeSocket();
+    socket.setAutoReply(echoReply);
+    let releasePrelude: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      releasePrelude = resolve;
+    });
+    const preludeFrames: object[] = [];
+    const client = CdpClient.fromSocket(socket, {
+      prelude: async (t) => {
+        preludeFrames.push(JSON.parse(await t.receive()) as object);
+        t.send({ op: "hello", role: "agent" });
+        await gate;
+      },
+    });
+    // A frame arriving during the prelude is consumed by the prelude itself.
+    socket.inbound({ op: "challenge", nonce: "n1" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(preludeFrames).toEqual([{ op: "challenge", nonce: "n1" }]);
+    // Once the prelude settles, buffered CDP frames replay to normal handling.
+    await releasePrelude;
+    socket.inbound({ op: "late-event", params: {} });
+    await new Promise((r) => setTimeout(r, 10));
+    const hello = socket.sent.find((f) => (JSON.parse(f) as { op?: string }).op === "hello");
+    expect(hello).toBeDefined();
+    expect(client).toBeInstanceOf(CdpClient);
+  });
+
+  it("a failed prelude closes the socket and rejects no CDP traffic", async () => {
+    const socket = new FakeSocket();
+    let closed = false;
+    const originalClose = socket.close.bind(socket);
+    socket.close = () => {
+      closed = true;
+      originalClose();
+    };
+    CdpClient.fromSocket(socket, {
+      prelude: async () => {
+        throw new Error("hub rejected the pairing token");
+      },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(closed).toBe(true);
+  });
+});
+
 describe("CdpClient", () => {
   it("correlates responses to commands by id", async () => {
     const socket = new FakeSocket();

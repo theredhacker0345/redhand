@@ -25,6 +25,13 @@ export interface CdpSendOptions<T> {
   timeoutMs?: number;
 }
 
+/** Raw frame transport a connection prelude uses before CDP traffic flows. */
+export interface PreludeTransport {
+  send(frame: object): void;
+  /** Resolves each inbound frame in order — buffered while the prelude runs. */
+  receive(): Promise<string>;
+}
+
 export interface EventBinding {
   event: string;
   handler: (params: object, sessionId?: string) => void;
@@ -39,6 +46,10 @@ interface PendingCall {
 
 export interface CdpClientOptions {
   requestTimeoutMs?: number;
+  /** Runs before any CDP traffic on this connection. Inbound frames are
+   *  buffered while it runs; on completion the buffered frames replay in
+   *  order and normal CDP pumping takes over. A rejection closes the socket. */
+  prelude?: (transport: PreludeTransport) => Promise<void>;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -76,9 +87,11 @@ export class CdpClient {
   private readonly bindings = new Set<EventBinding & { fn: (params: object, sessionId?: string) => void }>();
   private closed = false;
   private readonly requestTimeoutMs: number;
+  private readonly prelude: CdpClientOptions["prelude"];
 
   private constructor(options: CdpClientOptions = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.prelude = options.prelude;
   }
 
   /**
@@ -122,7 +135,14 @@ export class CdpClient {
       });
     });
     const client = new CdpClient(options);
-    client.bind(adaptWsSocket(ws));
+    const prelude = client.bind(adaptWsSocket(ws));
+    /* connect() resolves only once the connection prelude (if any) has
+       settled — a caller that awaits connect() gets a socket whose
+       authentication has already happened, not one that will authenticate
+       on its own time. */
+    if (prelude !== undefined) {
+      await prelude;
+    }
     return client;
   }
   /* v8 ignore stop */
@@ -134,11 +154,73 @@ export class CdpClient {
     return client;
   }
 
-  private bind(socket: SocketLike): void {
+  /** Attach the frame pump; returns the prelude promise when one is wired. */
+  private bind(socket: SocketLike): Promise<void> | undefined {
     this.socket = socket;
+    if (this.prelude !== undefined) {
+      const prelude = this.runPrelude(socket, this.prelude);
+      /* fromSocket callers that discard the promise must not trip an
+         unhandled rejection — the socket close already reports the cause.
+         connect() awaits the same promise and still surfaces it. */
+      prelude.catch(() => undefined);
+      return prelude;
+    }
+    this.bindNormal(socket);
+    return undefined;
+  }
+
+  private bindNormal(socket: SocketLike): void {
     socket.onMessage((data) => this.handleMessage(data));
     socket.onClose(() => this.handleClose());
     socket.onError((err) => this.handleClose(new RedhandError("SOCKET_CLOSED", `Socket error: ${err.message}`, err)));
+  }
+
+  /** Buffer inbound frames while a connection prelude runs, then replay.
+   *  Resolves when the prelude settles; rejects when it fails. */
+  private runPrelude(socket: SocketLike, prelude: NonNullable<CdpClientOptions["prelude"]>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+    const buffered: string[] = [];
+    let settled = false;
+    let waiting: ((frame: string) => void) | null = null;
+    const transport: PreludeTransport = {
+      send: (frame) => socket.send(JSON.stringify(frame)),
+      receive: () =>
+        new Promise<string>((resolve) => {
+          const next = buffered.shift();
+          if (next !== undefined) {
+            resolve(next);
+          } else {
+            waiting = resolve;
+          }
+        }),
+    };
+    socket.onMessage((data) => {
+      if (settled) return;
+      if (waiting !== null) {
+        const resolveWaiting = waiting;
+        waiting = null;
+        resolveWaiting(data);
+        return;
+      }
+      if (buffered.length < 100) buffered.push(data);
+    });
+    prelude(transport)
+      .then(() => {
+        if (settled) return;
+        settled = true;
+        this.bindNormal(socket);
+        for (const frame of buffered.splice(0)) this.handleMessage(frame);
+        resolve();
+      })
+      .catch((err: unknown) => {
+        settled = true;
+        this.handleClose(
+          new RedhandError("SOCKET_CLOSED", `connection prelude failed: ${err instanceof Error ? err.message : String(err)}`, err),
+        );
+        socket.close();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
   }
 
   private handleMessage(data: string): void {

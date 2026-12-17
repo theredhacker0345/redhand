@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { RedhandError } from "@redhand/core";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
@@ -32,6 +32,8 @@ export interface BridgeHubOptions {
   token?: string;
   /** Ping interval for the extension keepalive (ms). */
   pingIntervalMs?: number;
+  /** How long an unverified connection may sit before closing (ms). */
+  authTimeoutMs?: number;
   /** Optional debug logger (frame + relay tracing). */
   debugLog?: (line: string) => void;
 }
@@ -54,6 +56,7 @@ const inboundSchema = z.object({
   result: z.unknown().optional(),
   error: z.unknown().optional(),
   message: z.string().optional(),
+  hmac: z.string().optional(),
   tabs: z
     .array(
       z.object({
@@ -78,6 +81,12 @@ export function generatePairingToken(): string {
   /* CSPRNG, not Math.random — the token is the hub's entire security
      boundary, so its entropy must not depend on a PRNG tuned for speed. */
   return randomBytes(24).toString("hex");
+}
+
+/** The HMAC both peers answer the challenge with. Exported so the agent
+ *  prelude and this hub share one computation exactly. */
+export function computeHubHmac(nonce: string, token: string): string {
+  return createHmac("sha256", token).update(nonce).digest("hex");
 }
 
 function inboundFrame(data: string): Inbound | null {
@@ -115,6 +124,7 @@ export class BridgeHub {
   private port = 0;
   private readonly host: string;
   private readonly pingIntervalMs: number;
+  private readonly authTimeoutMs: number;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private debugLog: ((line: string) => void) | null = null;
   private extReqCounter = 0;
@@ -128,17 +138,21 @@ export class BridgeHub {
     this.host = options.host ?? "127.0.0.1";
     this.token = options.token ?? generatePairingToken();
     this.pingIntervalMs = options.pingIntervalMs ?? 20_000;
+    this.authTimeoutMs = options.authTimeoutMs ?? 10_000;
     this.debugLog = (options as { debugLog?: (line: string) => void }).debugLog ?? null;
   }
 
-  /** The URL agents connect to (CdpClient.connect accepts this directly). */
+  /** The URL agents connect to (CdpClient.connect accepts this directly).
+   *  Deliberately token-free: the token proves itself in the HMAC handshake,
+   *  so it never appears in a URL, a log file, or a shell history line. */
   get agentUrl(): string {
-    return `ws://${this.host}:${this.port}/?role=agent&token=${encodeURIComponent(this.token)}`;
+    return `ws://${this.host}:${this.port}/?role=agent`;
   }
 
-  /** The URL the bridge extension connects to (loopback only). */
+  /** The URL the bridge extension connects to (loopback only). Token-free —
+   *  see agentUrl. */
   get extensionUrl(): string {
-    return `ws://${this.host}:${this.port}/?role=extension&token=${encodeURIComponent(this.token)}`;
+    return `ws://${this.host}:${this.port}/?role=extension`;
   }
 
   get bridgePort(): number {
@@ -181,10 +195,11 @@ export class BridgeHub {
       host: this.host,
       port: this.port,
       verifyClient: (info: { req: { url?: string | undefined } }) => {
+        /* Role-gating only — the token never rides the URL. Authentication
+           happens per connection through the HMAC challenge-response. */
         const url = new URL(info.req.url ?? "/", "http://localhost");
         const role = url.searchParams.get("role");
-        const token = url.searchParams.get("token");
-        return token === this.token && (role === "agent" || role === "extension");
+        return role === "agent" || role === "extension";
       },
     });
     this.wss = wss;
@@ -245,6 +260,10 @@ export class BridgeHub {
   }
 
   close(): void {
+    for (const timer of this.pendingAuth.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingAuth.clear();
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -257,14 +276,85 @@ export class BridgeHub {
     this.wss = null;
   }
 
+  /** Sockets that connected but have not answered the HMAC challenge yet.
+   *  Frames from an unverified peer are dropped; the auth deadline closes it. */
+  private readonly pendingAuth = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+
   private onConnection(socket: WebSocket, request: IncomingMessage): void {
     const url = new URL(request.url ?? "/", "http://localhost");
     const role = url.searchParams.get("role");
+    if (role !== "extension" && role !== "agent") {
+      return;
+    }
+    /* Challenge-response: the hub sends a random nonce, the peer proves it
+       holds the pairing token by answering HMAC-SHA256(nonce, token). The
+       token itself never crosses the wire, so URLs and logs carry nothing
+       that can replay later. The challenge re-sends every second until the
+       peer answers: the server may fire it before the client has attached
+       its message listeners, so a lost first delivery heals itself. */
+    const nonce = randomBytes(16).toString("hex");
+    const challengeFrame = JSON.stringify({ op: "challenge", nonce });
+    socket.send(challengeFrame);
+    const authTimer = setTimeout(() => {
+      this.pendingAuth.delete(socket);
+      socket.close(4401, "handshake timed out");
+    }, this.authTimeoutMs);
+    this.pendingAuth.set(socket, authTimer);
+    let authorized = false;
+    const retransmit = setInterval(() => {
+      if (!authorized && socket.readyState === socket.OPEN) {
+        socket.send(challengeFrame);
+      }
+    }, 1_000);
+
+    const verify = (data: string): boolean => {
+      const frame = inboundFrame(data);
+      if (frame?.op !== "hello" || typeof frame.hmac !== "string") {
+        return false;
+      }
+      const expected = computeHubHmac(nonce, this.token);
+      const got = Buffer.from(frame.hmac, "hex");
+      const want = Buffer.from(expected, "hex");
+      const ok = got.length === want.length && timingSafeEqual(got, want);
+      if (!ok) {
+        return false;
+      }
+      this.pendingAuth.delete(socket);
+      clearTimeout(authTimer);
+      authorized = true;
+      this.attachPeer(socket, role);
+      socket.send(JSON.stringify({ op: "auth-ok" }));
+      return true;
+    };
+
+    socket.on("message", (data: unknown) => {
+      if (authorized) {
+        if (role === "extension") {
+          this.onExtensionFrame(String(data));
+        } else {
+          this.onAgentFrame(String(data));
+        }
+        return;
+      }
+      /* Before the handshake completes, every frame is either the hello or
+         garbage from an unauthenticated peer — drop both to the same path. */
+      if (!verify(String(data))) {
+        socket.close(4401, "auth failed");
+      }
+    });
+    socket.on("close", () => {
+      clearInterval(retransmit);
+      this.pendingAuth.delete(socket);
+      clearTimeout(authTimer);
+    });
+  }
+
+  /** Promote a verified socket to its role: one extension peer at a time
+   *  (a reconnect replaces a dead socket), one agent peer at a time. */
+  private attachPeer(socket: WebSocket, role: string): void {
     if (role === "extension") {
-      // One extension peer at a time; a reconnect replaces a dead socket.
       this.extensionSocket?.close(4000, "replaced");
       this.extensionSocket = socket;
-      socket.on("message", (data: unknown) => this.onExtensionFrame(String(data)));
       socket.on("close", () => {
         if (this.extensionSocket === socket) {
           this.extensionSocket = null;
@@ -286,16 +376,13 @@ export class BridgeHub {
       }, this.pingIntervalMs);
       return;
     }
-    if (role === "agent") {
-      this.agentSocket?.close(4000, "replaced");
-      this.agentSocket = socket;
-      socket.on("message", (data: unknown) => this.onAgentFrame(String(data)));
-      socket.on("close", () => {
-        if (this.agentSocket === socket) {
-          this.agentSocket = null;
-            }
-      });
-    }
+    this.agentSocket?.close(4000, "replaced");
+    this.agentSocket = socket;
+    socket.on("close", () => {
+      if (this.agentSocket === socket) {
+        this.agentSocket = null;
+      }
+    });
   }
 
   private onAgentFrame(data: string): void {

@@ -12,10 +12,11 @@
   <body>
     <h1>redhand bridge</h1>
     <input id="host" type="text" placeholder="hub host (default 127.0.0.1)" />
+    <input id="port" type="text" inputmode="numeric" placeholder="hub port (default 9223)" />
     <input id="token" type="password" placeholder="pairing token" />
     <button id="save">Save &amp; connect</button>
     <div id="status"></div>
-    <p style="color:#777;font-size:11px;">Paste the pairing token printed by <code>redhand serve</code>. If a VPN blocks loopback, set the hub host to your machine's LAN IP (the server prints it).</p>
+    <p style="color:#777;font-size:11px;">Paste the pairing token printed by <code>redhand serve</code>. The token never goes into a URL — the extension proves it with a signed handshake. If a VPN blocks loopback, set the hub host to your machine's LAN IP (the server prints it).</p>
     <script src="dist/popup.js" type="module"></script>
   </body>
 </html>
