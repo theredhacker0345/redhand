@@ -34,13 +34,18 @@ const shared = {
   alias,
 };
 
-/* dist/index.js — library entry (imports have no side effects).
-   dist/bin.js  — executable entry (the npm bin; runs main unconditionally).
-   Keeping them apart removes the argv-sniffing heuristic entirely. */
+/* dist/index.js — library entry AND runnable fallback: MCP registries
+   (glama.ai among them) auto-launch servers with `node <main>`, so the
+   bundle detects being executed directly and hands off to the executable
+   entry; plain imports stay side-effect-free.
+   dist/bin.js  — executable entry (the npm bin; runs main unconditionally). */
 await build({
   ...shared,
   entryPoints: [path.join(pkgRoot, "src/index.ts")],
   outfile: path.join(pkgRoot, "dist/index.js"),
+  footer: {
+    js: 'if (process.argv[1] && import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href) { await import("./bin.js"); }',
+  },
 });
 
 await build({
