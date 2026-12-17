@@ -6,13 +6,13 @@
 > Give AI agents production-operator-grade browser control — over *your* real browser, with *your* sessions, *your* fingerprint, and input that behaves like a human — through MCP.
 
 ![ci](https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg)
-![release](https://img.shields.io/badge/release-v4.0.0-FF3B4E)
+![release](https://img.shields.io/badge/release-v4.0.1-FF3B4E)
 ![npm](https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm)
 ![npm downloads](https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads)
 [![theredhacker0345/redhand MCP server](https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg)](https://glama.ai/mcp/servers/theredhacker0345/redhand)
 ![license](https://img.shields.io/badge/license-BSL_1.1--(Apache_2.0_after_2030)-8B93A5)
 
-**Status: v4.0.0 — the security release. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
+**Status: v4.0.1 — the security release, shipping: the promo as a GIF that renders on GitHub/npm/Glama, the bridge extension packaged as a release zip, pairing guidance in the agent skill (the agent asks the user and walks them through), and a quickstart that says plainly what npx already covers. The hub now authenticates both peers with a per-connection HMAC challenge (the pairing token never appears in a URL), the extension proves the token with WebCrypto and gets a configurable hub port, the first attach targets the tab the user is actually looking at, screenshots mask secret-shaped rendered text (not just field values), and every fix below is pinned by tests.**
 
 **License: BSL 1.1** (free for personal use, security research, and bug bounty work — see [License](#license) for plain-English terms).
 
@@ -165,10 +165,12 @@ redhand-mcp.exe serve
 redhand setup
 ```
 
+**Downloading the binaries is not a must.** With Node ≥ 22 installed, `npx redhand-mcp` is the whole install — npm fetches and runs it in one step, nothing else to download. The release binaries exist only for machines without Node. The one thing no package manager can do for you: the browser extension (step 2 below) — Chrome requires a human to load it, once.
+
 ### Bridge setup (attach to your already-running browser)
 
 1. Run `npx redhand-mcp` — it prints the hub URL and a **pairing token** (on separate lines — the token never appears inside any URL).
-2. Load the bridge once: `chrome://extensions` → Developer mode → **Load unpacked** → the `bridge/` folder from this repo — or the `redhand-bridge-<version>.zip` from the [GitHub release](https://github.com/theredhacker0345/redhand/releases/latest), unpacked anywhere. (The npm package ships the server only; the extension is a browser install, deliberately done by you — see Security notes.)
+2. Load the bridge once — **this is a human step; an AI agent cannot install extensions into your browser, but it can walk you through it**: open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the `bridge/` folder from this repo — or unpack the `redhand-bridge-<version>.zip` from the [GitHub release](https://github.com/theredhacker0345/redhand/releases/latest) anywhere and select that folder. (The npm package ships the server only.)
 3. Click the redhand-bridge icon, paste the pairing token (and, if your network blocks loopback WebSockets — VPN kill-switches do — set the **Hub host** to the machine's LAN IP and the **Hub port** if you changed `REDHAND_BRIDGE_PORT`), **Save & connect**.
 4. Done — the extension relays `chrome.debugger` to redhand over the hub. Your browser stays running; no debug-port relaunch, ever. After the first save the bridge maintains itself: a one-minute alarm wakes the extension worker and re-attaches it, so an idle gap never costs you a re-pairing.
 
@@ -243,6 +245,15 @@ redhand/
 - While attached, the controlling agent can read the attached tab's DOM — same trust level as handing the agent the page yourself. Attach deliberately.
 
 ---
+
+## What's new in v4.0.1
+
+Docs and distribution polish — no code changes beyond the version bump.
+
+- **The promo renders as a GIF.** GitHub shows committed mp4s referenced with image syntax as broken frames (video players only exist for uploaded clips); the README now ships `docs/redhand-promo.gif` with a link to the full 720p mp4.
+- **The bridge extension is packaged**: the release uploads `redhand-bridge-<version>.zip` (manifest, popup, icons, compiled worker) — the npm package ships the server only, and the README no longer claims otherwise.
+- **Pairing guidance for agents**: SKILL.md gains a first-time pairing section — the agent asks the user and walks them through the human-only extension load, then points the user at the operator manual.
+- **Quickstart clarity**: binaries are explicitly optional when Node is present.
 
 ## What's new in v4.0.0
 

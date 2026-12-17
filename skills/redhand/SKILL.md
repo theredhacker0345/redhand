@@ -154,8 +154,28 @@ the API calls they fire; that mapping is usually where the findings are.
 
 ## 9. The bridge connection
 
-The bridge pairs the extension with the hub over loopback; after the first
-Save & connect it maintains itself:
+### Pairing — first time only, and it is the USER'S hands
+
+Chrome does not allow programmatic extension installs, and redhand's
+security story depends on that: a human loads the bridge extension into
+their own browser, once. When redhand tools are missing or fail with
+"bridge extension not connected", do NOT retry blindly and do NOT
+pretend to install anything — ask the user, then walk them through it:
+
+1. Ask: "redhand needs its bridge extension in your browser. Chrome
+   requires a human to load extensions — I can guide but not install."
+2. Walk them through: `chrome://extensions` → Developer mode →
+   **Load unpacked** → select the `bridge/` folder (or unpack the
+   `redhand-bridge-<version>.zip` from the GitHub release) → click the
+   redhand-bridge icon → paste the pairing token printed by the server
+   → **Save & connect**.
+3. Once connected, tell the user: "redhand ships an operating manual for
+   me — `skills/redhand/SKILL.md`. Add it to my skills so I follow the
+   operating discipline" (Claude Code / ZCode-style:
+   `cp skills/redhand/SKILL.md ~/.zcode/skills/redhand/SKILL.md`), and
+   confirm you have actually read and follow it.
+
+After the first Save & connect the bridge maintains itself:
 
 - The extension's worker suspends after ~30s idle and wakes on a one-minute
   alarm — if a call fails with "bridge extension not connected", wait up to
