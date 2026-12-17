@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { randomBytes } from "node:crypto";
 import { RedhandError } from "@redhand/core";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
@@ -74,9 +75,9 @@ interface PendingExt {
 }
 
 export function generatePairingToken(): string {
-  const bytes = new Uint8Array(24);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  /* CSPRNG, not Math.random — the token is the hub's entire security
+     boundary, so its entropy must not depend on a PRNG tuned for speed. */
+  return randomBytes(24).toString("hex");
 }
 
 function inboundFrame(data: string): Inbound | null {
