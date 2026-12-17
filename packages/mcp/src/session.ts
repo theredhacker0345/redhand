@@ -219,7 +219,8 @@ export class BrowserSession {
   private readonly inputTimeoutMs: number;
   /** Lazily-attached sessions for OTHER page tabs (toast broadcast). */
   private readonly sideSessions = new Map<string, string>();
-  /** Executor reinstall retries before declaring the page hostile. */
+  /** Executor reinstalls since the last successful snapshot — three in a row
+   *  means the page is actively fighting the executor, not just navigating. */
   private reinstallBudget = 3;
 
   private constructor(cdp: CdpClient, options: BrowserSessionOptions = {}) {
@@ -774,6 +775,7 @@ export class BrowserSession {
     if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
     const started = Date.now();
     const deadline = started + timeoutMs;
+    let reinstalls = 3;
     for (;;) {
       let last: CheckAwaitResult;
       try {
@@ -781,7 +783,14 @@ export class BrowserSession {
       } catch (err) {
         // Navigation mid-wait replaces the document — reinstall like the
         // snapshot path does, then keep polling within the same deadline.
-        if (err instanceof RedhandError && err.code === "VALIDATION" && this.reinstallBudget-- > 0) {
+        if (err instanceof RedhandError && err.code === "VALIDATION") {
+          /* Navigation mid-wait replaces the document — reinstall like the
+             snapshot path does, then keep polling within the same deadline.
+             waitFor keeps its own per-call allowance: a navigation-heavy
+             await must not drain the snapshot path's shared budget. */
+          if (reinstalls-- <= 0) {
+            throw new RedhandError("TIMEOUT", `condition not met within ${timeoutMs}ms`, { spec, note: "executor kept failing after repeated reinstalls" });
+          }
           await this.ensureExecutor();
           if (Date.now() >= deadline) {
             throw new RedhandError("TIMEOUT", `condition not met within ${timeoutMs}ms`, { spec, note: "executor reinstalled after navigation; deadline expired" });
