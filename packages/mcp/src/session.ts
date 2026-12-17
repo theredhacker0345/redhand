@@ -793,7 +793,27 @@ export class BrowserSession {
         ordered.push(frame);
       }
     }
-    return ordered;
+    /* A frame nested inside another frame gets its origin in PARENT-frame
+       coordinates — compose transitively so every frame's offset is in TOP
+       page coordinates (depth is small; a couple of passes settles it). */
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = false;
+      for (const frame of ordered) {
+        if (frame.parentSessionId === this.sessionId) continue;
+        const parent = this.frames.get(frame.parentSessionId);
+        if (parent === undefined) continue;
+        const composed = parent.ox !== 0 || parent.oy !== 0;
+        if (composed) {
+          frame.ox += parent.ox;
+          frame.oy += parent.oy;
+          frame.parentSessionId = this.sessionId;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    /* A frame whose parent frame could not be anchored is itself unanchored. */
+    return ordered.filter((f) => f.parentSessionId === this.sessionId);
   }
 
   /** Resolve one frame's frameId + owner box origin; null when unreachable. */
