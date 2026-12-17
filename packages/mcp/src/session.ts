@@ -308,12 +308,13 @@ export class BrowserSession {
    */
   async broadcastToast(line1: string, line2?: string): Promise<void> {
     if (this.sessionId === null) return;
-    const safe1 = line1.replace(/'/g, "");
-    const safe2 = (line2 ?? this.primaryTitle).replace(/'/g, "").slice(0, 60);
-    /* DOM APIs only — innerHTML throws on Trusted Types pages (same root
-       cause as the executor overlay fix); textContent is injection-proof. */
+    /* Page-controlled strings travel as a JSON payload, not by interpolation:
+       JSON.stringify escapes every quote and backslash, so a tab title can
+       neither break the script nor reach a code position. The text lands via
+       textContent only — DOM APIs, safe on Trusted Types pages. */
+    const payload = JSON.stringify([line1.slice(0, 60), (line2 ?? this.primaryTitle).slice(0, 60)]);
     const toastScript =
-      `(function(){if(document.visibilityState!=='visible')return;` +
+      `(function(){var d=${payload};if(document.visibilityState!=='visible')return;` +
       `var r=document.body||document.documentElement;if(!r)return;` +
       `var T='redhand-tab-toast';var el=document.getElementById(T);` +
       `if(!el){el=document.createElement('div');el.id=T;` +
@@ -332,8 +333,8 @@ export class BrowserSession {
       `t2.setAttribute('style','color:#8B93A5;margin-top:2px');` +
       `b.appendChild(t1);b.appendChild(t2);el.appendChild(p);el.appendChild(b);` +
       `r.appendChild(el);}` +
-      `el.querySelector('.rh-t1').textContent='${safe1}';` +
-      `el.querySelector('.rh-t2').textContent='${safe2}';` +
+      `el.querySelector('.rh-t1').textContent=d[0];` +
+      `el.querySelector('.rh-t2').textContent=d[1];` +
       `el.style.opacity='1';el.style.transform='translateY(0)';` +
       `if(el.__t){clearTimeout(el.__t)}el.__t=setTimeout(function(){el.style.opacity='0';` +
       `el.style.transform='translateY(8px)'},9000)})()`;

@@ -191,6 +191,26 @@ describe("BrowserSession (fixture-driven)", () => {
     const sessionIds = evals.map((f) => f["sessionId"]);
     expect(sessionIds.every((s) => s !== "sess-1" || evals.length === 1)).toBe(true);
   });
+
+  it("broadcastToast carries hostile strings as a JSON payload — never by interpolation", async () => {
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    await session.attachToTab("tab-1");
+    socket.sent.length = 0;
+    const hostile = `'); alert(1); ('\\`; // quotes, backslash, semicolons
+    await session.broadcastToast(`clicking "${hostile}"`, `in: ${hostile}`);
+    const evals = socket.sent.filter((f) => f["method"] === "Runtime.evaluate");
+    const expression = (evals[0]?.["params"] as { expression: string }).expression;
+    // The payload is a JSON literal inside the script: it must parse back to
+    // the inputs verbatim, and the hostile text must not appear as raw JS.
+    const marker = "var d=";
+    const start = expression.indexOf(marker) + marker.length;
+    const end = expression.indexOf(";if(document.visibilityState", start);
+    const decoded = JSON.parse(expression.slice(start, end)) as [string, string];
+    expect(decoded[0]).toBe(`clicking "${hostile}"`);
+    expect(decoded[1]).toBe(`in: ${hostile}`);
+    // no bare string-literal interpolation of page-controlled text anywhere
+    expect(expression).not.toContain("textContent='");
+  });
 });
 
 describe("toolDefinitions", () => {
