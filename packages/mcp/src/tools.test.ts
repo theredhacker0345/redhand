@@ -48,8 +48,11 @@ describe("tool handlers (fixture-driven session)", () => {
     socket.routes.set("Target.getTargets", () => ({
       targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
     }));
-    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    let attachCount = 0;
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: `sess-${++attachCount}` }));
+    socket.routes.set("Target.createTarget", () => ({ targetId: "tab-2" }));
     socket.routes.set("Target.detachFromTarget", () => ({}));
+    socket.routes.set("Page.navigate", () => ({}));
     socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
     socket.routes.set("Page.captureScreenshot", () => ({ data: "c2hvdA==" }));
     socket.routes.set("Input.insertText", () => ({}));
@@ -130,7 +133,7 @@ describe("tool handlers (fixture-driven session)", () => {
       }
       return { result: { type: "string", value: "evaluated" } };
     });
-    session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    session = BrowserSession.fromClient(CdpClient.fromSocket(socket), { loadEventTimeoutMs: 50 });
     await session.attachToTab("tab-1");
     await session.snapshot();
     fs.writeFileSync(UPLOAD_FILE, "upload fixture\n");
@@ -155,6 +158,8 @@ describe("tool handlers (fixture-driven session)", () => {
       browser_network: {},
       browser_tabs: {},
       browser_snapshot: {},
+      browser_navigate: { url: "https://t.local/next" },
+      browser_create_tab: { url: "https://t.local/new" },
       browser_switch_tab: { targetId: "tab-1" },
       browser_upload: { index: 2, paths: [UPLOAD_FILE] },
       browser_act: { action: "click", target: "Go" },

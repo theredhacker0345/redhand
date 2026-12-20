@@ -207,6 +207,12 @@ After the first Save & connect the bridge maintains itself:
   tabs and switch explicitly — the first attach targets the tab the
   browser reports as ACTIVE (the one the user is looking at), falling back
   to the first tab when there is no focus signal.
+- Operating a tab never raises it: attach and switch happen in the
+  background, so the user keeps their own tab. To work several tabs in
+  parallel, pass `tab:<targetId>` from `browser_tabs` to any tool instead
+  of switching — indices are per-tab, so never reuse an index across tabs.
+  Headless browsers are the exception: background tabs cannot take trusted
+  input there, so attaching activates the tab.
 - The hub authenticates by HMAC challenge-response: the pairing token
   never appears in any URL. The token persists across server restarts
   (`~/.redhand/pairing-token`) — after the first Save & connect, a

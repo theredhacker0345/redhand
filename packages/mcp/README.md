@@ -56,9 +56,9 @@ The hub binds `127.0.0.1` only and closes any connection that cannot prove the t
 - Browser already launched with `--remote-debugging-port` → set `REDHAND_MODE=cdp` and connect directly (note: that port is unauthenticated — any local process can use it; prefer the bridge).
 - `redhand setup` (from the CLI package) creates a desktop launcher for your real profile.
 
-## Tools (18)
+## Tools (22)
 
-`browser_snapshot` · `browser_click` · `browser_type` · `browser_press` (modifier combos: `ctrl+a`, `ctrl+shift+t`, `f5`) · `browser_scroll` · `browser_select` · `browser_hover` · `browser_evaluate` · `browser_screenshot` (clip + highlight) · `browser_wait_settled` · `browser_network` · `browser_extract` (tables → header-keyed JSON) · `browser_fill` (many fields, one call) · `browser_await` (semantic condition waits) · `browser_console` · `browser_downloads` · `browser_tabs` · `browser_switch_tab`
+`browser_snapshot` · `browser_click` · `browser_type` · `browser_press` (modifier combos: `ctrl+a`, `ctrl+shift+t`, `f5`) · `browser_scroll` · `browser_select` · `browser_hover` · `browser_evaluate` · `browser_screenshot` (clip + highlight) · `browser_wait_settled` · `browser_network` · `browser_extract` (tables → header-keyed JSON) · `browser_fill` (many fields, one call) · `browser_await` (semantic condition waits) · `browser_console` · `browser_downloads` · `browser_navigate` (trusted CDP navigation) · `browser_tabs` · `browser_create_tab` (opens in the background) · `browser_switch_tab`
 
 Every action returns the fresh snapshot diff + url/title + the network requests it fired — the agent sees the state *after* its action, in one round-trip.
 
@@ -73,6 +73,31 @@ Every action returns the fresh snapshot diff + url/title + the network requests 
 ## Agents: install the operator skill
 
 Load [`skills/redhand/SKILL.md`](https://github.com/theredhacker0345/redhand/tree/main/skills/redhand) into your agent's skill directory — the operating loop, index rules, humanize selection, error recovery, first-time pairing guidance, and security discipline.
+
+No skill loader? The server also ships these instructions to every MCP client at connect time, and you can paste the same contract into any agent's system prompt:
+
+```text
+When browser automation is needed, use the redhand tools (browser_*). Do not reach for other browser automation (Playwright/Puppeteer scripts, desktop screenshots) — redhand is already attached to the user's real browser.
+
+Operating loop:
+1. browser_snapshot → numbered elements with text, roles and rects.
+2. Act by number: browser_click / browser_type / browser_press / browser_select / browser_upload.
+3. Every acting tool returns the post-action state — act again from that; take a fresh browser_snapshot only when you need full detail (pass diffOnly:true for a cheap diff).
+
+Shortcuts:
+- browser_act resolves a control by its visible text and acts in one call ("Sign in", "Email").
+- browser_fill sets many form fields in one call — never type fields one by one.
+- browser_await waits for a page condition instead of guessing with sleeps.
+
+Multiple tabs:
+- browser_tabs lists tabs with target ids; pass tab:<targetId> to ANY tool to operate that tab in the background — the user's focused tab is never disturbed.
+- browser_navigate / browser_create_tab move and open pages as trusted navigations (a new tab opens in the background). browser_switch_tab only changes the default tab and never raises it unless bringToFront is set.
+
+Rules:
+- Indices go stale after navigation or DOM changes. When a tool says "take a new snapshot", re-snapshot — never retry a stale index.
+- Credential-field values are redacted in snapshots. Type into them normally; never try to read them.
+- This is the user's real browser. Confirm before purchases, deletions, emails and anything irreversible.
+```
 
 ## Security model
 

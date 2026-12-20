@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.0.4-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.1.0-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -49,7 +49,7 @@ browser_type(2, "you@x.com")   browser_type(3, "••••••")   browser_c
 
 ## Contents
 
-[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 20 tools](#the-20-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
+[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 22 tools](#the-22-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
 
 ---
 
@@ -182,16 +182,45 @@ cp skills/redhand/SKILL.md ~/.zcode/skills/redhand/SKILL.md
 The skill is short, opinionated, and exists for one reason: agents that follow
 it are precise and safe; agents that don't guess.
 
+No skill loader? When driven over MCP, the server ships its operating contract
+to the client at connect time, and you can paste the same contract into any
+agent's system prompt:
+
+```text
+When browser automation is needed, use the redhand tools (browser_*). Do not reach for other browser automation (Playwright/Puppeteer scripts, desktop screenshots) — redhand is already attached to the user's real browser.
+
+Operating loop:
+1. browser_snapshot → numbered elements with text, roles and rects.
+2. Act by number: browser_click / browser_type / browser_press / browser_select / browser_upload.
+3. Every acting tool returns the post-action state — act again from that; take a fresh browser_snapshot only when you need full detail (pass diffOnly:true for a cheap diff).
+
+Shortcuts:
+- browser_act resolves a control by its visible text and acts in one call ("Sign in", "Email").
+- browser_fill sets many form fields in one call — never type fields one by one.
+- browser_await waits for a page condition instead of guessing with sleeps.
+
+Multiple tabs:
+- browser_tabs lists tabs with target ids; pass tab:<targetId> to ANY tool to operate that tab in the background — the user's focused tab is never disturbed.
+- browser_navigate / browser_create_tab move and open pages as trusted navigations (a new tab opens in the background). browser_switch_tab only changes the default tab and never raises it unless bringToFront is set.
+
+Rules:
+- Indices go stale after navigation or DOM changes. When a tool says "take a new snapshot", re-snapshot — never retry a stale index.
+- Credential-field values are redacted in snapshots. Type into them normally; never try to read them.
+- This is the user's real browser. Confirm before purchases, deletions, emails and anything irreversible.
+```
+
 ---
 
-## The 20 tools
+## The 22 tools
 
 | Group | Tools |
 |---|---|
 | **See** | `browser_snapshot` (indexed, pierced incl. cross-origin frames, redacted; `diffOnly` mode) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_console` · `browser_network` · `browser_downloads` |
 | **Act** | `browser_click` · `browser_type` · `browser_press` (combos: `ctrl+shift+t`, `f5`) · `browser_scroll` (humanized wheel plan) · `browser_select` · `browser_hover` · `browser_fill` (many fields, one call) · `browser_act` (act by visible text — fuzzy resolve, honest ambiguity) · `browser_upload` (real files into `<input type=file>`, frames included) |
 | **Wait** | `browser_wait_settled` (mutation-quiet) · `browser_await` (text / selector count / URL — typed TIMEOUT) |
-| **Operate** | `browser_evaluate` · `browser_extract` (tables → header-keyed JSON, cards → field maps) · `browser_tabs` · `browser_switch_tab` |
+| **Operate** | `browser_evaluate` · `browser_extract` (tables → header-keyed JSON, cards → field maps) · `browser_navigate` (trusted CDP navigation) · `browser_tabs` · `browser_create_tab` (opens in the background) · `browser_switch_tab` (default target; never raises the tab unless `bringToFront`) |
+
+**Multi-tab without stealing focus:** every page tool accepts `tab:<targetId>` — the agent can hold and interleave several tabs at once (per-tab element indices, cursor and executor state), and all attaching happens in the background: the user keeps using their own tab while the agent works in others. Headless browsers are the one exception (background tabs cannot take trusted input there, so they activate — which is what benchmarks need).
 
 **State-after-every-action:** every mutating tool returns the fresh snapshot diff and the network requests it fired — the agent closes decide → act → see in one round-trip. Errors are typed and specific (`NOT_ATTACHED`, `TAMPERING`, `VALIDATION`, `TIMEOUT`), each with a documented recovery path.
 
@@ -281,7 +310,7 @@ redhand/
 │   ├── core/          # CDP client (raw WebSocket, own implementation) + index layer
 │   ├── executor/      # in-page engine (TS → built to zero-dep JS, injected per page)
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
-│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 20 tools
+│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 22 tools
 │   └── cli/           # setup wizard, attach, serve
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load
@@ -353,6 +382,13 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 
 <details>
 <summary><strong>v4.0.x — the hardening line</strong></summary>
+
+### v4.1.0
+The multi-tab release — agents stop stealing the browser and start sharing it:
+- **Background operation (no focus stealing)** — attaching and switching no longer brings the tab to front in headed browsers: the agent snapshots, clicks and types into background tabs while the user keeps using their own tab, undisturbed. Headless browsers still activate on attach (background tabs cannot take trusted input there — that behavior is what 4.0.4 fixed), and `browser_switch_tab` takes an explicit `bringToFront` opt-in for when the operator does want the tab raised. Stalled trusted input on occluded tabs still falls back to the DOM-level path and says so.
+- **Per-call multi-tab** — every page tool accepts `tab:<targetId>` (from `browser_tabs`): one agent can hold and interleave several tabs — each tab keeps its own element indices, cursor and executor state — without ever switching the default. Element indices are per-tab, so a stale index on tab A says nothing about tab B.
+- **`browser_navigate` + `browser_create_tab`** — trusted CDP navigation and tab creation were session methods with no tool surface; agents could not open a page or a new tab except by evaluate hacks. `browser_create_tab` opens the new tab in the background in headed browsers.
+- **Agent onboarding** — the server now ships its operating manual in the MCP `initialize` response (the snapshot → act-by-index loop, state-after economics, the act/fill/await shortcuts, multi-tab, and the two rules agents most often get wrong: never retry a stale index — re-snapshot; credential values are redacted — type into them, don't read them). `browser_snapshot`'s description now opens loop-first ("call this first, after any navigation, and whenever an index stops resolving"), and both READMEs carry a copy-paste agent contract for harnesses without a skill loader.
 
 ### v4.0.4
 Bugfix release — two capability gaps found by OperatorBench (the fixed, deterministic browser-operator benchmark; both fixes took the score from 15/18 to 17/18):

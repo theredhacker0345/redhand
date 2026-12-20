@@ -295,34 +295,58 @@ async function session_tagOf(cdp: CdpClient, sessionId: string, index: number): 
   return value;
 }
 
+/** One operated tab: its CDP session, executor state and snapshot view. */
+interface TabOp {
+  sessionId: string;
+  targetId: string;
+  title: string;
+  /** Executor reinstalls since the last successful snapshot — three in a row
+   *  means the page is actively fighting the executor, not just navigating. */
+  reinstallBudget: number;
+  snapshotsTaken: number;
+  lastSnapshot: RedhandElement[];
+  /** Last humanized cursor position in this tab's viewport coordinates. */
+  cursor: Point | null;
+  /** Pierced cross-origin frames (OOPiF), keyed by child session id. */
+  frames: Map<string, FrameInfo>;
+  /** Per-snapshot routing: merged element index → frame info (absent = top). */
+  frameIndexes: Map<number, FrameInfo>;
+  /** Whether Target.setAutoAttach piercing was accepted by the transport. */
+  oopifAvailable: boolean;
+}
+
 export class BrowserSession {
   private readonly cdp: CdpClient;
-  private sessionId: string | null = null;
-  private primaryTargetId: string | null = null;
-  private primaryTitle = "a tab";
+  /** Currently operated tab — the default target of every tool call. */
+  private op: TabOp | null = null;
+  /** Every attached tab, addressed by target id — parallel multi-tab work. */
+  private readonly ops = new Map<string, TabOp>();
+  /** Attached tabs by CDP session id (routes OOPiF auto-attach events). */
+  private readonly opsBySession = new Map<string, TabOp>();
   private readonly networkBuffer: NetworkEntry[] = [];
   private readonly consoleBuffer: ConsoleEntry[] = [];
   private readonly downloadBuffer: DownloadEntry[] = [];
   private downloadsAvailable = false;
-  private cursor: Point | null = null;
   private readonly rng: Rng = new Rng();
   private readonly inputTimeoutMs: number;
   private readonly loadEventTimeoutMs: number;
   /** Lazily-attached sessions for OTHER page tabs (toast broadcast). */
   private readonly sideSessions = new Map<string, string>();
-  /** Executor reinstalls since the last successful snapshot — three in a row
-   *  means the page is actively fighting the executor, not just navigating. */
-  private reinstallBudget = 3;
-  /** Pierced cross-origin frames (OOPiF), keyed by child session id. */
-  private readonly frames = new Map<string, FrameInfo>();
-  /** Per-snapshot routing: merged element index → frame info (absent = top). */
-  private readonly frameIndexes = new Map<number, FrameInfo>();
-  /** Whether Target.setAutoAttach piercing was accepted by the transport. */
-  private oopifAvailable = false;
   /** Session persona — one consistent human profile for this attach. */
   private readonly persona: Persona = new Persona();
   /** OOPiF piercing switch (from constructor options). */
   private readonly allowOopif: boolean;
+  /** Cached headless verdict (null = not probed yet). */
+  private headless: boolean | null = null;
+
+  /* Compatibility getters over the current op: reads keep working while the
+     operated state became per-tab. Mutating sites address the op directly. */
+  private get sessionId(): string | null {
+    return this.op?.sessionId ?? null;
+  }
+  private get primaryTitle(): string {
+    return this.op?.title ?? "a tab";
+  }
 
   private constructor(cdp: CdpClient, options: BrowserSessionOptions = {}) {
     this.cdp = cdp;
@@ -376,9 +400,15 @@ export class BrowserSession {
       }));
   }
 
-  /** Open a new tab with the given URL and attach to it. */
+  /** Open a new tab with the given URL and attach to it. In headed browsers
+   *  the tab opens in the background — the user's tab stays front. */
   async createTab(url: string): Promise<TargetInfo> {
-    const created = await this.cdp.send("Target.createTarget", { url }, { schema: z.object({ targetId: z.string() }) });
+    const background = !(await this.isHeadless());
+    const created = await this.cdp.send(
+      "Target.createTarget",
+      { url, background },
+      { schema: z.object({ targetId: z.string() }) },
+    );
     await this.attachToTab(created.targetId);
     const tabs = await this.tabs();
     const createdTab = tabs.find((t) => t.targetId === created.targetId);
@@ -389,16 +419,16 @@ export class BrowserSession {
    *  Waits for Page.loadEventFired (subscribed before the navigate so the
    *  event cannot be missed) instead of a fixed sleep; pages that never
    *  fire it within the cap fall back to the mutation-quiet settle alone. */
-  async navigate(url: string): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    const loaded = this.nextEvent("Page.loadEventFired", this.sessionId, this.loadEventTimeoutMs);
-    await this.cdp.send("Page.navigate", { url }, { sessionId: this.sessionId });
+  async navigate(url: string, tab?: string): Promise<void> {
+    const op = await this.opFor(tab);
+    const loaded = this.nextEvent("Page.loadEventFired", op.sessionId, this.loadEventTimeoutMs);
+    await this.cdp.send("Page.navigate", { url }, { sessionId: op.sessionId });
     await loaded;
-    await this.waitSettled();
-    await this.ensureExecutor();
+    await this.waitSettledOn(op);
+    await this.ensureExecutor(op);
     const host = new URL(url).hostname;
-    this.primaryTitle = host;
-    await this.announce("viewed");
+    op.title = host;
+    await this.announceOn(op, "viewed");
     void this.broadcastToast(`opening ${host}`).catch(() => undefined);
   }
 
@@ -421,25 +451,98 @@ export class BrowserSession {
     });
   }
 
-  /** Attach to a page target, enable domains, and install the executor. */
-  async attachToTab(targetId: string): Promise<void> {
-    this.sessionId = await this.cdp.attachToTarget(targetId);
-    this.primaryTargetId = targetId;
-    /* Headless browsers never dispatch real input (mouse, wheel) to a
-       background target — the events time out. Activation makes the
-       attached tab the operated one, which matches what an operator
-       switching tabs expects. */
-    await this.cdp.send("Target.activateTarget", { targetId }).catch(() => undefined);
+  /** Attach to a page target, enable domains, and install the executor.
+   *  Headed browsers keep the user's focus untouched — the tab operates in
+   *  the background (stalled trusted input falls back to the DOM path).
+   *  Headless browsers never dispatch real input to a background target,
+   *  so they activate; bringToFront is the explicit operator opt-in. */
+  async attachToTab(targetId: string, opts: { bringToFront?: boolean } = {}): Promise<void> {
+    /* Re-attaching an already-attached tab replaces its op: one op per tab,
+       and the old CDP session is dropped so event routing stays unambiguous. */
+    const previous = this.ops.get(targetId);
+    if (previous !== undefined) {
+      this.ops.delete(targetId);
+      this.opsBySession.delete(previous.sessionId);
+      await this.cdp.detachFromTarget(previous.sessionId).catch(() => undefined);
+    }
+    const sessionId = await this.cdp.attachToTarget(targetId);
+    const op: TabOp = {
+      sessionId,
+      targetId,
+      title: "a tab",
+      reinstallBudget: 3,
+      snapshotsTaken: 0,
+      lastSnapshot: [],
+      cursor: null,
+      frames: new Map(),
+      frameIndexes: new Map(),
+      oopifAvailable: false,
+    };
+    this.ops.set(targetId, op);
+    this.opsBySession.set(sessionId, op);
+    this.op = op;
+    if (opts.bringToFront === true || (await this.isHeadless())) {
+      await this.cdp.send("Target.activateTarget", { targetId }).catch(() => undefined);
+    }
     const tabs = await this.tabs();
-    this.primaryTitle = tabs.find((t) => t.targetId === targetId)?.title?.slice(0, 48) ?? "a tab";
-    await this.cdp.send("Page.enable", {}, { sessionId: this.sessionId });
-    await this.cdp.send("Network.enable", {}, { sessionId: this.sessionId });
-    await this.cdp.send("Runtime.enable", {}, { sessionId: this.sessionId });
-    this.bindNetworkHandlers(this.sessionId);
-    this.bindConsoleHandlers(this.sessionId);
+    op.title = tabs.find((t) => t.targetId === targetId)?.title?.slice(0, 48) ?? "a tab";
+    await this.cdp.send("Page.enable", {}, { sessionId });
+    await this.cdp.send("Network.enable", {}, { sessionId });
+    await this.cdp.send("Runtime.enable", {}, { sessionId });
+    this.bindNetworkHandlers(sessionId);
+    this.bindConsoleHandlers(sessionId);
     await this.enableDownloads();
-    await this.ensureExecutor();
-    await this.enableOopifPiercing();
+    await installExecutor(this.cdp, sessionId);
+    await this.enableOopifPiercing(op);
+  }
+
+  /** Headless verdict, probed once: background tabs cannot take trusted
+   *  input there, so the activation policy flips. Browser-level probe —
+   *  bridge transports have no browser channel and are always headed
+   *  (they attach the user's real running browser). */
+  private async isHeadless(): Promise<boolean> {
+    if (this.headless === null) {
+      try {
+        const v = await this.cdp.send("Browser.getVersion", {}, { schema: z.object({ userAgent: z.string().optional() }) });
+        this.headless = (v.userAgent ?? "").includes("Headless");
+      } catch {
+        this.headless = false;
+      }
+    }
+    return this.headless;
+  }
+
+  /** Resolve the op a call runs against: the current tab by default, or the
+   *  addressed tab — attached on first use, never brought to front. */
+  private async opFor(tab?: string): Promise<TabOp> {
+    if (tab === undefined) {
+      if (this.op === null) await this.ensureAttached();
+      if (this.op === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+      return this.op;
+    }
+    const existing = this.ops.get(tab);
+    if (existing !== undefined) return existing;
+    /* The toast broadcaster may hold a bare side session on this tab — drop
+       it so the operated attach is the tab's only CDP session. */
+    const side = this.sideSessions.get(tab);
+    if (side !== undefined) {
+      this.sideSessions.delete(tab);
+      await this.cdp.detachFromTarget(side).catch(() => undefined);
+    }
+    const targets = await this.tabs();
+    if (!targets.some((t) => t.targetId === tab)) {
+      throw new RedhandError("VALIDATION", `no tab has target id "${tab}" — list tabs with browser_tabs`);
+    }
+    const previousOp = this.op;
+    await this.attachToTab(tab);
+    /* A per-call tab override attaches without becoming the default —
+       only browser_switch_tab changes what unqualified calls operate. */
+    this.op = previousOp;
+    const created = this.ops.get(tab);
+    if (created === undefined) {
+      throw new RedhandError("PROTOCOL_ERROR", `attach failed for tab "${tab}"`);
+    }
+    return created;
   }
 
   /**
@@ -449,17 +552,17 @@ export class BrowserSession {
    * transports that can address child sessions (debug-port attach); over
    * the bridge this is a no-op and same-origin piercing still applies.
    */
-  private async enableOopifPiercing(): Promise<void> {
-    if (!this.allowOopif || this.sessionId === null) return;
+  private async enableOopifPiercing(op: TabOp): Promise<void> {
+    if (!this.allowOopif) return;
     try {
       await this.cdp.send(
         "Target.setAutoAttach",
         { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] },
-        { sessionId: this.sessionId },
+        { sessionId: op.sessionId },
       );
-      this.oopifAvailable = true;
+      op.oopifAvailable = true;
     } catch {
-      this.oopifAvailable = false;
+      op.oopifAvailable = false;
     }
   }
 
@@ -471,14 +574,18 @@ export class BrowserSession {
    */
   private bindOopifHandlers(): void {
     this.cdp.on("Target.attachedToTarget", (raw, parentSessionId) => {
-      if (!this.oopifAvailable) return;
       const p = this.frameAttachedSchema.parse(raw);
-      if (p.targetInfo.type !== "iframe" || this.sessionId === null) return;
-      void this.registerFrame(p.sessionId, parentSessionId ?? this.sessionId).catch(() => undefined);
+      if (p.targetInfo.type !== "iframe") return;
+      const owner =
+        (parentSessionId !== undefined ? this.opsBySession.get(parentSessionId) : this.op) ?? undefined;
+      if (owner === undefined || !owner.oopifAvailable) return;
+      void this.registerFrame(owner, p.sessionId, parentSessionId ?? owner.sessionId).catch(() => undefined);
     });
     this.cdp.on("Target.detachedFromTarget", (raw) => {
       const p = z.object({ sessionId: z.string() }).parse(raw);
-      this.frames.delete(p.sessionId);
+      for (const op of this.ops.values()) {
+        op.frames.delete(p.sessionId);
+      }
     });
   }
 
@@ -487,8 +594,8 @@ export class BrowserSession {
     targetInfo: z.object({ targetId: z.string(), type: z.string(), url: z.string().optional() }),
   });
 
-  private async registerFrame(childSessionId: string, parentSessionId: string): Promise<void> {
-    if (this.frames.has(childSessionId)) return;
+  private async registerFrame(op: TabOp, childSessionId: string, parentSessionId: string): Promise<void> {
+    if (op.frames.has(childSessionId)) return;
     await this.cdp.send("Page.enable", {}, { sessionId: childSessionId });
     await this.cdp.send("Runtime.enable", {}, { sessionId: childSessionId });
     await installExecutor(this.cdp, childSessionId);
@@ -501,7 +608,7 @@ export class BrowserSession {
       oy: 0,
       localToMerged: new Map<number, number>(),
     };
-    this.frames.set(childSessionId, frame);
+    op.frames.set(childSessionId, frame);
     try {
       await this.cdp.send(
         "Target.setAutoAttach",
@@ -547,7 +654,9 @@ export class BrowserSession {
       `el.style.transform='translateY(8px)'},9000)})()`;
     const targets = await this.tabs();
     for (const target of targets) {
-      if (target.targetId === this.primaryTargetId) continue;
+      /* Operated tabs carry the overlay/banner already; toasting them
+         through a second (side) session would only double-attach. */
+      if (this.ops.has(target.targetId)) continue;
       let sid = this.sideSessions.get(target.targetId);
       if (sid === undefined) {
         try {
@@ -561,17 +670,16 @@ export class BrowserSession {
     }
   }
 
-  /** Element text from the last snapshot — used for human-readable action labels. */
-  private labelFor(index: number): string {
-    const el = this.lastSnapshot.find((e) => e.index === index);
+  /** Element text from the tab's last snapshot — human-readable action labels. */
+  private labelFor(op: TabOp, index: number): string {
+    const el = op.lastSnapshot.find((e) => e.index === index);
     const text = el?.text ?? el?.ariaLabel ?? el?.placeholder ?? "";
     return text.slice(0, 30) || `<${el?.tag ?? "element"}>`;
   }
 
-  /** Fire the in-page announce() for the operated tab (self-gated on visibility). */
-  private async announce(kind: "viewed" | "watching"): Promise<void> {
-    if (this.sessionId === null) return;
-    await this.cdp.evaluate(this.sessionId, `__redhand.announce('${kind}')`).catch(() => undefined);
+  /** Fire the in-page announce() on a tab (self-gated on visibility). */
+  private async announceOn(op: TabOp, kind: "viewed" | "watching"): Promise<void> {
+    await this.cdp.evaluate(op.sessionId, `__redhand.announce('${kind}')`).catch(() => undefined);
   }
 
   private bindNetworkHandlers(sessionId: string): void {
@@ -678,63 +786,57 @@ export class BrowserSession {
     }
   }
 
-  private async ensureExecutor(): Promise<void> {
-    if (this.sessionId === null) {
-      throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    }
-    await installExecutor(this.cdp, this.sessionId);
+  private async ensureExecutor(op: TabOp): Promise<void> {
+    await installExecutor(this.cdp, op.sessionId);
   }
 
   /** Indexed snapshot of interactive elements, rendered for LLM consumption. */
-  async snapshot(): Promise<{
+  async snapshot(tab?: string): Promise<{
     elements: RedhandElement[];
     rendered: string;
     diff: SnapshotDiff | null;
     piercing: PiercingReport;
     hasPrevious: boolean;
   }> {
-    if (this.sessionId === null) {
-      throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    }
+    const op = await this.opFor(tab);
     let envelope: SnapshotEnvelope;
     try {
-      envelope = await coreSnapshot(this.cdp, this.sessionId);
+      envelope = await coreSnapshot(this.cdp, op.sessionId);
     } catch (err) {
       // Navigation replaces the document and clears the executor — reinstall,
       // but bound the retries: repeated failure means the page is hostile.
       if (err instanceof RedhandError && (err.code === "PROTOCOL_ERROR" || err.code === "VALIDATION")) {
-        if (this.reinstallBudget-- <= 0) {
+        if (op.reinstallBudget-- <= 0) {
           throw new RedhandError(
             "TAMPERING",
             "Executor integrity checks failed repeatedly on this tab — page is likely tampering with __redhand; operate elsewhere or detach",
           );
         }
-        await this.ensureExecutor();
-        envelope = await coreSnapshot(this.cdp, this.sessionId);
+        await this.ensureExecutor(op);
+        envelope = await coreSnapshot(this.cdp, op.sessionId);
       } else {
         throw err;
       }
     }
-    const tampered = (await this.evaluate("window.__redhand && window.__redhand.isTampered ? window.__redhand.isTampered() : false")) === true;
+    const tampered =
+      (await this.evaluateOn(op, "window.__redhand && window.__redhand.isTampered ? window.__redhand.isTampered() : false")) === true;
     if (tampered) {
       throw new RedhandError("TAMPERING", "Page locked or replaced the redhand executor API — snapshot cannot be trusted");
     }
-    this.reinstallBudget = 3;
+    op.reinstallBudget = 3;
     const elements = envelope.elements;
     if (envelope.tampered) {
       throw new RedhandError("TAMPERING", "Page locked or replaced the redhand executor API — snapshot cannot be trusted");
     }
     const piercing = { ...envelope.piercing };
-    const merged = await this.mergeFrameSnapshots(elements, piercing);
-    const diff = diffSnapshots(this.lastSnapshot, merged);
-    this.lastSnapshot = merged;
-    this.snapshotsTaken += 1;
-    void this.broadcastToast(`viewing: ${this.primaryTitle}`).catch(() => undefined);
+    const merged = await this.mergeFrameSnapshots(op, elements, piercing);
+    const diff = diffSnapshots(op.lastSnapshot, merged);
+    op.lastSnapshot = merged;
+    op.snapshotsTaken += 1;
+    void this.broadcastToast(`viewing: ${op.title}`).catch(() => undefined);
     const rendered = `${renderSnapshot(merged)}\n== PIERCING == ${renderPiercing(piercing)}`;
-    return { elements: merged, rendered, diff, piercing, hasPrevious: this.snapshotsTaken > 1 };
+    return { elements: merged, rendered, diff, piercing, hasPrevious: op.snapshotsTaken > 1 };
   }
-
-  private snapshotsTaken = 0;
 
   /**
    * Merge pierced cross-origin frame snapshots into the top document's list:
@@ -742,12 +844,13 @@ export class BrowserSession {
    * after the top document's, and the index→frame routing map is rebuilt.
    */
   private async mergeFrameSnapshots(
+    op: TabOp,
     top: RedhandElement[],
     piercing: PiercingReport,
   ): Promise<RedhandElement[]> {
-    this.frameIndexes.clear();
-    if (this.frames.size === 0 || !this.oopifAvailable) return top;
-    const ordered = await this.resolveFrameOffsets();
+    op.frameIndexes.clear();
+    if (op.frames.size === 0 || !op.oopifAvailable) return top;
+    const ordered = await this.resolveFrameOffsets(op);
     if (ordered.length === 0) {
       return top;
     }
@@ -770,12 +873,12 @@ export class BrowserSession {
           inFrame: true,
         };
         frame.localToMerged.set(el.index, nextIndex);
-        this.frameIndexes.set(nextIndex, frame);
+        op.frameIndexes.set(nextIndex, frame);
         merged.push(shifted);
         nextIndex += 1;
       }
     }
-    if (this.frameIndexes.size > 0) {
+    if (op.frameIndexes.size > 0) {
       piercing.crossOriginFramesPierced = ordered.length;
     }
     return merged;
@@ -787,10 +890,9 @@ export class BrowserSession {
    * DOM.getFrameOwner + DOM.getBoxModel give the owner <iframe>'s box.
    * Frames that cannot be anchored (owner lookup failed) are skipped.
    */
-  private async resolveFrameOffsets(): Promise<FrameInfo[]> {
-    if (this.sessionId === null) return [];
+  private async resolveFrameOffsets(op: TabOp): Promise<FrameInfo[]> {
     const ordered: FrameInfo[] = [];
-    for (const frame of [...this.frames.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId))) {
+    for (const frame of [...op.frames.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId))) {
       const info = await this.resolveFrameOrigin(frame);
       if (info !== null) {
         frame.ox = info.ox;
@@ -804,21 +906,21 @@ export class BrowserSession {
     for (let pass = 0; pass < 4; pass++) {
       let changed = false;
       for (const frame of ordered) {
-        if (frame.parentSessionId === this.sessionId) continue;
-        const parent = this.frames.get(frame.parentSessionId);
+        if (frame.parentSessionId === op.sessionId) continue;
+        const parent = op.frames.get(frame.parentSessionId);
         if (parent === undefined) continue;
         const composed = parent.ox !== 0 || parent.oy !== 0;
         if (composed) {
           frame.ox += parent.ox;
           frame.oy += parent.oy;
-          frame.parentSessionId = this.sessionId;
+          frame.parentSessionId = op.sessionId;
           changed = true;
         }
       }
       if (!changed) break;
     }
     /* A frame whose parent frame could not be anchored is itself unanchored. */
-    return ordered.filter((f) => f.parentSessionId === this.sessionId);
+    return ordered.filter((f) => f.parentSessionId === op.sessionId);
   }
 
   /** Resolve one frame's frameId + owner box origin; null when unreachable. */
@@ -856,22 +958,19 @@ export class BrowserSession {
   }
 
   /** Routing for an indexed element: frame session + offset, or the top. */
-  private routeFor(index: number): { sessionId: string; ox: number; oy: number } {
-    const frame = this.frameIndexes.get(index);
+  private routeFor(op: TabOp, index: number): { sessionId: string; ox: number; oy: number } {
+    const frame = op.frameIndexes.get(index);
     if (frame !== undefined) {
       return { sessionId: frame.sessionId, ox: frame.ox, oy: frame.oy };
     }
-    return { sessionId: this.sessionId ?? "", ox: 0, oy: 0 };
+    return { sessionId: op.sessionId, ox: 0, oy: 0 };
   }
 
-  private lastSnapshot: RedhandElement[] = [];
-
-  private async dispatchMousePath(path: Array<{ x: number; y: number; delayMs: number }>): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  private async dispatchMousePath(op: TabOp, path: Array<{ x: number; y: number; delayMs: number }>): Promise<void> {
     // Animate the visible redhand cursor along the same path client-side
     // (fire-and-forget — the real CDP events below are the trusted timeline).
     await this.cdp.evaluate(
-      this.sessionId,
+      op.sessionId,
       `__redhand.animatePath(${JSON.stringify(path.map((p) => [p.x, p.y, p.delayMs]))})`,
     );
     for (const pt of path) {
@@ -879,34 +978,32 @@ export class BrowserSession {
       await this.cdp.send(
         "Input.dispatchMouseEvent",
         { type: "mouseMoved", x: pt.x, y: pt.y, buttons: 0 },
-        { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
+        { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
       );
-      this.cursor = { x: pt.x, y: pt.y };
+      op.cursor = { x: pt.x, y: pt.y };
     }
   }
 
-  private async pressAndRelease(point: Point): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  private async pressAndRelease(op: TabOp, point: Point): Promise<void> {
     await sleep(Math.max(60, Math.round(dwell(this.rng) * this.persona.dwellBias)));
-    await this.cdp.evaluate(this.sessionId, `__redhand.cursorClick(${point.x}, ${point.y})`);
+    await this.cdp.evaluate(op.sessionId, `__redhand.cursorClick(${point.x}, ${point.y})`);
     await this.cdp.send(
       "Input.dispatchMouseEvent",
       { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: 1 },
-      { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
+      { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
     );
     await sleep(this.rng.int(30, 80));
     await this.cdp.send(
       "Input.dispatchMouseEvent",
       { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: 1 },
-      { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
+      { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
     );
-    this.cursor = point;
+    op.cursor = point;
   }
 
-  private async moveTo(i: number, mode: HumanizeMode): Promise<Point> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    const route = this.routeFor(i);
-    await this.scrollToElement(route, i);
+  private async moveTo(op: TabOp, i: number, mode: HumanizeMode): Promise<Point> {
+    const route = this.routeFor(op, i);
+    await this.scrollToElement(op, route, i);
     const rect = await coreLiveRect(this.cdp, route.sessionId, i);
     if (rect === null) {
       throw new RedhandError("NOT_ATTACHED", `Element index ${i} no longer exists — take a new snapshot`);
@@ -914,7 +1011,7 @@ export class BrowserSession {
     // Tamper check: the live element's tag must match the snapshot's tag.
     // A page reassigning what index i points to (data-redhand-id games,
     // __redhand poisoning) gets surfaced instead of clicked.
-    const snapEl = this.lastSnapshot.find((e) => e.index === i);
+    const snapEl = op.lastSnapshot.find((e) => e.index === i);
     const liveTag = (await session_tagOf(this.cdp, route.sessionId, i)) ?? "";
     if (snapEl && liveTag && liveTag !== snapEl.tag) {
       throw new RedhandError(
@@ -927,15 +1024,15 @@ export class BrowserSession {
       y: rect.y + route.oy + rect.height / 2,
     };
     if (mode === "fast") {
-      await this.dispatchMousePath([{ x: center.x, y: center.y, delayMs: 0 }]);
+      await this.dispatchMousePath(op, [{ x: center.x, y: center.y, delayMs: 0 }]);
       return center;
     }
-    const from: Point = this.cursor ?? { x: Math.max(center.x - 120, 5), y: Math.max(center.y - 90, 5) };
+    const from: Point = op.cursor ?? { x: Math.max(center.x - 120, 5), y: Math.max(center.y - 90, 5) };
     const path = mousePath(from, center, {
       rng: this.rng,
       overshootChance: Math.max(0, (mode === "ghost" ? 0.2 : 0.15) * this.persona.flamboyance),
     });
-    await this.dispatchMousePath(path);
+    await this.dispatchMousePath(op, path);
     return center;
   }
 
@@ -945,9 +1042,9 @@ export class BrowserSession {
    * parent viewport (the frame realm cannot reach window.frameElement
    * across origins).
    */
-  private async scrollToElement(route: { sessionId: string; ox: number; oy: number }, i: number): Promise<void> {
+  private async scrollToElement(op: TabOp, route: { sessionId: string; ox: number; oy: number }, i: number): Promise<void> {
     await coreScrollIntoView(this.cdp, route.sessionId, i);
-    const frame = this.frameIndexes.get(i);
+    const frame = op.frameIndexes.get(i);
     if (frame === undefined || frame.ownerBackendId === null) return;
     await this.cdp
       .send("DOM.scrollIntoViewIfNeeded", { backendNodeId: frame.ownerBackendId }, { sessionId: frame.parentSessionId })
@@ -960,19 +1057,19 @@ export class BrowserSession {
    * click falls back to a DOM-level event and says so — the state-after
    * still tells the agent whether the click landed.
    */
-  async click(index: number, mode: HumanizeMode = "natural"): Promise<{ point: Point | null; via: "input" | "dom"; warning?: string }> {
+  async click(index: number, mode: HumanizeMode = "natural", tab?: string): Promise<{ point: Point | null; via: "input" | "dom"; warning?: string }> {
+    const op = await this.opFor(tab);
     try {
-      const point = await this.moveTo(index, mode);
-      await this.pressAndRelease(point);
-      await this.announce("watching");
-      void this.broadcastToast(`clicking "${this.labelFor(index)}"`, `in: ${this.primaryTitle}`).catch(() => undefined);
+      const point = await this.moveTo(op, index, mode);
+      await this.pressAndRelease(op, point);
+      await this.announceOn(op, "watching");
+      void this.broadcastToast(`clicking "${this.labelFor(op, index)}"`, `in: ${op.title}`).catch(() => undefined);
       return { point, via: "input" };
     } catch (err) {
       if (!(err instanceof RedhandError) || err.code !== "TIMEOUT") {
         throw err;
       }
-      if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-      const route = this.routeFor(index);
+      const route = this.routeFor(op, index);
       const dom = await coreDomClick(this.cdp, route.sessionId, index);
       if (!dom.ok) {
         throw new RedhandError("PROTOCOL_ERROR", `DOM-level fallback click failed: ${dom.error ?? "unknown"}`, dom);
@@ -987,37 +1084,42 @@ export class BrowserSession {
   }
 
   /** Hover an indexed element (move without pressing). */
-  async hover(index: number, mode: HumanizeMode = "natural"): Promise<{ point: Point }> {
-    const point = await this.moveTo(index, mode);
+  async hover(index: number, mode: HumanizeMode = "natural", tab?: string): Promise<{ point: Point }> {
+    const op = await this.opFor(tab);
+    const point = await this.moveTo(op, index, mode);
     return { point };
   }
 
   /** Type text into an indexed field with the requested humanize mode. */
-  async type(index: number, text: string, mode: HumanizeMode = "natural"): Promise<{ chars: number }> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    await this.moveTo(index, mode);
-    await coreFocusElement(this.cdp, this.routeFor(index).sessionId, index);
+  async type(index: number, text: string, mode: HumanizeMode = "natural", tab?: string): Promise<{ chars: number }> {
+    const op = await this.opFor(tab);
+    await this.moveTo(op, index, mode);
+    await coreFocusElement(this.cdp, this.routeFor(op, index).sessionId, index);
     if (mode === "ghost") {
       const steps = cadence(text, { typoProbability: 0.08, rng: this.rng, delayScale: this.persona.delayScale });
       for (const step of steps) {
         await sleep(step.delayMs);
         if (step.kind === "char") {
-          await this.cdp.send("Input.insertText", { text: step.char }, { sessionId: this.sessionId });
+          await this.cdp.send("Input.insertText", { text: step.char }, { sessionId: op.sessionId });
         } else if (step.kind === "erase") {
-          await this.pressKey("backspace");
+          await this.pressKeyOn(op, "backspace");
         }
       }
       return { chars: text.length };
     }
-    await this.cdp.send("Input.insertText", { text }, { sessionId: this.sessionId });
-    await this.announce("watching");
-    void this.broadcastToast(`typing into "${this.labelFor(index)}"`, `in: ${this.primaryTitle}`).catch(() => undefined);
+    await this.cdp.send("Input.insertText", { text }, { sessionId: op.sessionId });
+    await this.announceOn(op, "watching");
+    void this.broadcastToast(`typing into "${this.labelFor(op, index)}"`, `in: ${op.title}`).catch(() => undefined);
     return { chars: text.length };
   }
 
   /** Press a key or combo: "enter", "ctrl+a", "ctrl+shift+t", "escape", "f5", ... */
-  async pressKey(specName: string): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  async pressKey(specName: string, tab?: string): Promise<void> {
+    const op = await this.opFor(tab);
+    await this.pressKeyOn(op, specName);
+  }
+
+  private async pressKeyOn(op: TabOp, specName: string): Promise<void> {
     const parsed = parseKeySpec(specName);
     await this.cdp.send(
       "Input.dispatchKeyEvent",
@@ -1029,7 +1131,7 @@ export class BrowserSession {
         modifiers: parsed.modifiers,
         text: parsed.text,
       },
-      { sessionId: this.sessionId },
+      { sessionId: op.sessionId },
     );
     await this.cdp.send(
       "Input.dispatchKeyEvent",
@@ -1040,33 +1142,33 @@ export class BrowserSession {
         windowsVirtualKeyCode: parsed.vk,
         modifiers: parsed.modifiers,
       },
-      { sessionId: this.sessionId },
+      { sessionId: op.sessionId },
     );
-    await this.announce("watching");
-    void this.broadcastToast(`pressing ${parsed.key}`, `in: ${this.primaryTitle}`).catch(() => undefined);
+    await this.announceOn(op, "watching");
+    void this.broadcastToast(`pressing ${parsed.key}`, `in: ${op.title}`).catch(() => undefined);
   }
 
   /** Scroll the page at the current cursor position — humanized: variable
    *  wheel deltas in bursts with pauses, from the session persona. */
-  async scroll(direction: "up" | "down", amount = 3): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    const at = this.cursor ?? { x: 400, y: 300 };
+  async scroll(direction: "up" | "down", amount = 3, tab?: string): Promise<void> {
+    const op = await this.opFor(tab);
+    const at = op.cursor ?? { x: 400, y: 300 };
     const plan = wheelPlan(amount, { rng: this.rng, direction: direction === "down" ? 1 : -1 });
     for (const step of plan) {
       await sleep(Math.max(5, Math.round(step.delayMs * this.persona.wheelTempo)));
       await this.cdp.send(
         "Input.dispatchMouseEvent",
         { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: step.deltaY },
-        { sessionId: this.sessionId, timeoutMs: this.inputTimeoutMs },
+        { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
       );
     }
-    void this.broadcastToast(`scrolling ${direction}`, `in: ${this.primaryTitle}`).catch(() => undefined);
+    void this.broadcastToast(`scrolling ${direction}`, `in: ${op.title}`).catch(() => undefined);
   }
 
   /** Select an option on an indexed <select>. */
-  async select(index: number, value: string): Promise<boolean> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    return coreSelectOption(this.cdp, this.routeFor(index).sessionId, index, value);
+  async select(index: number, value: string, tab?: string): Promise<boolean> {
+    const op = await this.opFor(tab);
+    return coreSelectOption(this.cdp, this.routeFor(op, index).sessionId, index, value);
   }
 
   /**
@@ -1078,10 +1180,11 @@ export class BrowserSession {
   async fill(
     requests: Array<{ index?: number; field?: string; value: string }>,
     mode: HumanizeMode = "natural",
+    tab?: string,
   ): Promise<{ results: Array<Record<string, unknown>> }> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    await this.snapshot();
-    const found = await coreFindFields(this.cdp, this.sessionId, requests);
+    await this.snapshot(tab);
+    const op = await this.opFor(tab);
+    const found = await coreFindFields(this.cdp, op.sessionId, requests);
     const results: Array<Record<string, unknown>> = [];
     for (const match of found.matches) {
       if (!match.ok || match.index === undefined) {
@@ -1092,7 +1195,7 @@ export class BrowserSession {
       const value = request?.value ?? "";
       try {
         if (match.tag === "select") {
-          const ok = await this.select(match.index, value);
+          const ok = await this.select(match.index, value, tab);
           results.push({
             request: match.request,
             ok,
@@ -1104,7 +1207,7 @@ export class BrowserSession {
           const want = /^(true|on|yes|1)$/i.test(value.trim());
           const is = match.checked === true;
           if (want !== is) {
-            await this.click(match.index, mode);
+            await this.click(match.index, mode, tab);
           }
           results.push({
             request: match.request,
@@ -1114,10 +1217,10 @@ export class BrowserSession {
             action: want === is ? `already-${is ? "checked" : "unchecked"}` : want ? "checked" : "unchecked",
           });
         } else if (match.fieldType === "radio") {
-          await this.click(match.index, mode);
+          await this.click(match.index, mode, tab);
           results.push({ request: match.request, ok: true, index: match.index, matchedBy: match.matchedBy, action: "selected" });
         } else {
-          const typed = await this.type(match.index, value, mode);
+          const typed = await this.type(match.index, value, mode, tab);
           results.push({ request: match.request, ok: true, index: match.index, matchedBy: match.matchedBy, action: "typed", chars: typed.chars });
         }
       } catch (err) {
@@ -1139,15 +1242,16 @@ export class BrowserSession {
   async waitFor(
     spec: { text?: string; gone?: string; selector?: string; count?: number; urlContains?: string },
     timeoutMs = 10_000,
+    tab?: string,
   ): Promise<{ met: true; elapsedMs: number; selectorCount?: number; url?: string }> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+    const op = await this.opFor(tab);
     const started = Date.now();
     const deadline = started + timeoutMs;
     let reinstalls = 3;
     for (;;) {
       let last: CheckAwaitResult;
       try {
-        last = await coreCheckAwait(this.cdp, this.sessionId, spec);
+        last = await coreCheckAwait(this.cdp, op.sessionId, spec);
       } catch (err) {
         // Navigation mid-wait replaces the document — reinstall like the
         // snapshot path does, then keep polling within the same deadline.
@@ -1159,7 +1263,7 @@ export class BrowserSession {
           if (reinstalls-- <= 0) {
             throw new RedhandError("TIMEOUT", `condition not met within ${timeoutMs}ms`, { spec, note: "executor kept failing after repeated reinstalls" });
           }
-          await this.ensureExecutor();
+          await this.ensureExecutor(op);
           if (Date.now() >= deadline) {
             throw new RedhandError("TIMEOUT", `condition not met within ${timeoutMs}ms`, { spec, note: "executor reinstalled after navigation; deadline expired" });
           }
@@ -1182,15 +1286,15 @@ export class BrowserSession {
   }
 
   /** Structured extraction: tables to header-keyed rows, cards to field maps. */
-  async extract(spec: { selector?: string; anchorIndex?: number; limit?: number }): Promise<ExtractResult> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    return coreExtract(this.cdp, this.sessionId, spec);
+  async extract(spec: { selector?: string; anchorIndex?: number; limit?: number }, tab?: string): Promise<ExtractResult> {
+    const op = await this.opFor(tab);
+    return coreExtract(this.cdp, op.sessionId, spec);
   }
 
   /** Insert trusted text at the currently focused element (CDP Input domain). */
-  async insertTextAtFocus(text: string): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    await this.cdp.send("Input.insertText", { text }, { sessionId: this.sessionId });
+  async insertTextAtFocus(text: string, tab?: string): Promise<void> {
+    const op = await this.opFor(tab);
+    await this.cdp.send("Input.insertText", { text }, { sessionId: op.sessionId });
   }
 
   /**
@@ -1200,9 +1304,9 @@ export class BrowserSession {
    * files are assigned via DOM.setFileInputFiles — real files read by the
    * browser itself, then input+change events fire for framework bindings.
    */
-  async upload(index: number, paths: string[]): Promise<{ files: number; via: string }> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    const route = this.routeFor(index);
+  async upload(index: number, paths: string[], tab?: string): Promise<{ files: number; via: string }> {
+    const op = await this.opFor(tab);
+    const route = this.routeFor(op, index);
     for (const p of paths) {
       let stat: fs.Stats | null = null;
       try {
@@ -1230,7 +1334,7 @@ export class BrowserSession {
     }
     await this.cdp.send("DOM.setFileInputFiles", { files: paths, nodeId: node.nodeId }, { sessionId: route.sessionId });
     await coreFireChange(this.cdp, route.sessionId, index);
-    return { files: paths.length, via: route.sessionId === this.sessionId ? "top document" : "frame session" };
+    return { files: paths.length, via: route.sessionId === op.sessionId ? "top document" : "frame session" };
   }
 
   /**
@@ -1239,12 +1343,12 @@ export class BrowserSession {
    * every pierced frame contribute; frame-local indexes translate back to
    * merged indexes. Unique match returns the index; ambiguity lists options.
    */
-  async resolveTarget(text: string): Promise<{ index: number; tag: string; text?: string; ariaLabel?: string } | { ambiguous: ResolveMatch[]; empty: true }> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  async resolveTarget(text: string, tab?: string): Promise<{ index: number; tag: string; text?: string; ariaLabel?: string } | { ambiguous: ResolveMatch[]; empty: true }> {
+    const op = await this.opFor(tab);
     const matches: ResolveMatch[] = [];
-    const top = await coreResolveElements(this.cdp, this.sessionId, text);
+    const top = await coreResolveElements(this.cdp, op.sessionId, text);
     matches.push(...top.matches);
-    for (const frame of this.frames.values()) {
+    for (const frame of op.frames.values()) {
       try {
         const result = await coreResolveElements(this.cdp, frame.sessionId, text);
         for (const m of result.matches) {
@@ -1269,9 +1373,13 @@ export class BrowserSession {
   }
 
   /** Evaluate JS in the page; results are scrubbed for secret-shaped values. */
-  async evaluate(expression: string): Promise<unknown> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
-    const raw = await this.cdp.evaluate(this.sessionId, expression, true);
+  async evaluate(expression: string, tab?: string): Promise<unknown> {
+    return this.evaluateOn(await this.opFor(tab), expression);
+  }
+
+  /** Evaluate JS on one tab's top document (scrubbing shared with evaluate). */
+  private async evaluateOn(op: TabOp, expression: string): Promise<unknown> {
+    const raw = await this.cdp.evaluate(op.sessionId, expression, true);
     if (raw.exceptionDetails) {
       const desc = scrubSecrets(raw.exceptionDetails.exception?.description ?? raw.exceptionDetails.text);
       throw new RedhandError("PROTOCOL_ERROR", `Page evaluation failed: ${desc}`, raw.exceptionDetails);
@@ -1282,11 +1390,11 @@ export class BrowserSession {
   /** Capture a PNG screenshot with credential fields masked first.
    *  Options: clip to an indexed element's live rect; draw a temporary
    *  highlight outline around an indexed element before capture. */
-  async screenshot(opts: { clipElementIndex?: number; highlightIndex?: number } = {}): Promise<string> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  async screenshot(opts: { clipElementIndex?: number; highlightIndex?: number } = {}, tab?: string): Promise<string> {
+    const op = await this.opFor(tab);
     let clip: Rect | null = null;
     if (opts.clipElementIndex !== undefined) {
-      const route = this.routeFor(opts.clipElementIndex);
+      const route = this.routeFor(op, opts.clipElementIndex);
       clip = await coreLiveRect(this.cdp, route.sessionId, opts.clipElementIndex);
       if (clip !== null && (route.ox !== 0 || route.oy !== 0)) {
         clip = { x: clip.x + route.ox, y: clip.y + route.oy, width: clip.width, height: clip.height };
@@ -1296,12 +1404,12 @@ export class BrowserSession {
       }
     }
     if (opts.highlightIndex !== undefined) {
-      await coreHighlight(this.cdp, this.sessionId, opts.highlightIndex).catch(() => undefined);
+      await coreHighlight(this.cdp, op.sessionId, opts.highlightIndex).catch(() => undefined);
     }
     /* Fail closed: if masking cannot be applied, refuse to capture rather
        than ship a screenshot that may carry credential pixels. */
     try {
-      await this.cdp.evaluate(this.sessionId, "__redhand.maskSecrets()");
+      await this.cdp.evaluate(op.sessionId, "__redhand.maskSecrets()");
     } catch (err) {
       throw new RedhandError(
         "PROTOCOL_ERROR",
@@ -1314,12 +1422,12 @@ export class BrowserSession {
       if (clip !== null) {
         params.clip = { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 };
       }
-      const result = await this.cdp.send("Page.captureScreenshot", params, { sessionId: this.sessionId, schema: screenshotSchema });
+      const result = await this.cdp.send("Page.captureScreenshot", params, { sessionId: op.sessionId, schema: screenshotSchema });
       return result.data;
     } finally {
-      await this.cdp.evaluate(this.sessionId, "__redhand.unmask()").catch(() => undefined);
+      await this.cdp.evaluate(op.sessionId, "__redhand.unmask()").catch(() => undefined);
       if (opts.highlightIndex !== undefined) {
-        await coreUnhighlight(this.cdp, this.sessionId).catch(() => undefined);
+        await coreUnhighlight(this.cdp, op.sessionId).catch(() => undefined);
       }
     }
   }
@@ -1329,12 +1437,12 @@ export class BrowserSession {
    * deviceScaleFactor 2 renders at 2x pixel density; captureScreenshot
    * returns the doubled image and the GIF/assembly downscales to 1x.
    */
-  async setViewport(width: number, height: number, deviceScaleFactor: number): Promise<void> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  async setViewport(width: number, height: number, deviceScaleFactor: number, tab?: string): Promise<void> {
+    const op = await this.opFor(tab);
     await this.cdp.send(
       "Emulation.setDeviceMetricsOverride",
       { width, height, deviceScaleFactor, mobile: false },
-      { sessionId: this.sessionId },
+      { sessionId: op.sessionId },
     );
   }
 
@@ -1362,31 +1470,38 @@ export class BrowserSession {
   }
 
   /** Resolve when the page has been mutation-quiet for 450ms (5s cap). */
-  async waitSettled(): Promise<boolean> {
-    if (this.sessionId === null) throw new RedhandError("NOT_ATTACHED", "No tab attached");
+  async waitSettled(tab?: string): Promise<boolean> {
+    return this.waitSettledOn(await this.opFor(tab));
+  }
+
+  private async waitSettledOn(op: TabOp): Promise<boolean> {
     const expression =
       "(function(){return new Promise(function(res){var t=null;" +
       "var o=new MutationObserver(function(){if(t){clearTimeout(t)}" +
       "t=setTimeout(function(){o.disconnect();res(true)},450)});" +
       "o.observe(document.documentElement,{childList:true,subtree:true,attributes:true});" +
       "setTimeout(function(){o.disconnect();res(true)},5000)})})()";
-    const raw = await this.cdp.evaluate(this.sessionId, expression, true);
+    const raw = await this.cdp.evaluate(op.sessionId, expression, true);
     return raw.result.value === true;
   }
 
-  /** Detach the current tab session (overlay removed from the page). */
+  /** Detach the current tab session (overlay removed from the page).
+   *  Other attached tabs keep operating — detach only ends the default. */
   async detach(): Promise<void> {
-    if (this.sessionId !== null) {
+    const op = this.op;
+    if (op !== null) {
       await this.cdp
-        .evaluate(this.sessionId, "__redhand.hideOverlay()")
+        .evaluate(op.sessionId, "__redhand.hideOverlay()")
         .catch(() => undefined);
-      for (const frame of this.frames.values()) {
+      for (const frame of op.frames.values()) {
         await this.cdp.detachFromTarget(frame.sessionId).catch(() => undefined);
       }
-      this.frames.clear();
-      this.frameIndexes.clear();
-      await this.cdp.detachFromTarget(this.sessionId);
-      this.sessionId = null;
+      op.frames.clear();
+      op.frameIndexes.clear();
+      await this.cdp.detachFromTarget(op.sessionId);
+      this.ops.delete(op.targetId);
+      this.opsBySession.delete(op.sessionId);
+      this.op = null;
     }
   }
 }

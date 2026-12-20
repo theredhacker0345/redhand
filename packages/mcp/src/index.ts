@@ -10,6 +10,33 @@ export { hubHandshakePrelude } from "./session.js";
 export { toolDefinitions, type ToolDefinition, type ToolResultContent } from "./tools.js";
 export { BridgeHub, computeHubHmac, generatePairingToken, type BridgeHubOptions, type BridgeHubTab } from "./bridge-hub.js";
 
+/**
+ * The operating manual every MCP client shows the model at connect time.
+ * Short, loop-first, and honest about the two behaviors agents most often
+ * get wrong: stale indices and redacted credential fields.
+ */
+export const AGENT_INSTRUCTIONS = [
+  "redhand operates the user's real browser — it is already attached, so do not reach for other browser tools; if a capability is missing, say so.",
+  "",
+  "The loop:",
+  "1. browser_snapshot → indexed elements (buttons, links, inputs, selects, textareas) with text, rects and roles.",
+  "2. Act by index: browser_click / browser_type / browser_press / browser_select / browser_upload.",
+  "3. Every acting tool returns the post-action state — usually enough; take a fresh snapshot only when you need full detail (browser_snapshot with diffOnly:true is the cheap way).",
+  "",
+  "Shortcuts that save turns:",
+  "- browser_act resolves a control by visible text and acts in one call ('Sign in', 'Email') — use it when the label is known.",
+  "- browser_fill sets many form fields in one call — never type fields one by one.",
+  "- browser_await waits for a page condition instead of guessing with sleeps.",
+  "",
+  "Multiple tabs:",
+  "- browser_tabs lists tabs with target ids; pass tab:<targetId> to ANY tool to operate that tab in the background — the user's focused tab is never disturbed.",
+  "- browser_navigate / browser_create_tab move and open pages as trusted navigations (a new tab opens in the background). browser_switch_tab only changes the default tab and never raises it unless bringToFront is set.",
+  "",
+  "Two behaviors to expect:",
+  "- Indices go stale after navigation or DOM changes. The tools tell you ('take a new snapshot') — re-snapshot, never retry a stale index.",
+  "- Credential-field VALUES are redacted in snapshots. Type into them normally; do not try to read them.",
+].join("\n");
+
 export interface RedhandServerOptions {
   /**
    * Attach mode:
@@ -91,7 +118,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "4.0.4" });
+  const server = new McpServer({ name: "redhand", version: "4.1.0" }, { instructions: AGENT_INSTRUCTIONS });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
