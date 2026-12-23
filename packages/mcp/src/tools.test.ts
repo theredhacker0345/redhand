@@ -2,12 +2,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CdpClient } from "@redhand/core";
+import { CdpClient, RedhandError } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
 import { BrowserSession } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
 const UPLOAD_FILE = path.join(os.tmpdir(), `redhand-tools-test-${process.pid}.txt`);
+const DLDIR = fs.mkdtempSync(path.join(os.tmpdir(), "rh-dl-tools-"));
 
 const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
 
@@ -79,7 +80,7 @@ describe("tool handlers (fixture-driven session)", () => {
       }
       if (expression.includes("tagOf")) {
         const m = expression.match(/tagOf\((\d+)\)/);
-        return { result: { type: "string", value: m && m[1] === "2" ? "input" : "button" } };
+        return { result: { type: "string", value: m && m[1] === "2" ? "select" : "button" } };
       }
       if (expression.includes("__redhand.snapshot")) {
         return {
@@ -163,11 +164,20 @@ describe("tool handlers (fixture-driven session)", () => {
       browser_switch_tab: { targetId: "tab-1" },
       browser_upload: { index: 2, paths: [UPLOAD_FILE] },
       browser_act: { action: "click", target: "Go" },
+      browser_downloads_policy: { mode: "silent", folder: DLDIR },
+      browser_download_wait: { since: 0, timeoutMs: 300 },
+      browser_drag: { from: 1, to: 2 },
     };
     for (const tool of toolDefinitions()) {
       const input = inputs[tool.name];
-      const content = await tool.run(async () => session, input ?? {});
-      expect(content.length).toBeGreaterThan(0);
+      try {
+        const content = await tool.run(async () => session, input ?? {});
+        expect(content.length).toBeGreaterThan(0);
+      } catch (err) {
+        // browser_download_wait with nothing finished times out — typed, expected
+        if (tool.name === "browser_download_wait" && err instanceof RedhandError && err.code === "TIMEOUT") continue;
+        throw err;
+      }
     }
   });
 

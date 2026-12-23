@@ -1,4 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { CdpClient } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
 import { BrowserSession, scrubSecrets, scrubUrl } from "./session.js";
@@ -502,6 +505,141 @@ describe("browser_console + browser_downloads buffers (fixture-driven)", () => {
     expect(entries[0]?.url).not.toContain("secret123");
   });
 
+  it("captures filePath from the completed downloadProgress event", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    socket.emit("Browser.downloadWillBegin", {
+      guid: "guid-9",
+      suggestedFilename: "export.zip",
+      url: "https://files.test/export.zip",
+    });
+    socket.emit("Browser.downloadProgress", { guid: "guid-9", state: "inProgress", receivedBytes: 5, totalBytes: 10 });
+    socket.emit("Browser.downloadProgress", {
+      guid: "guid-9",
+      state: "completed",
+      receivedBytes: 10,
+      totalBytes: 10,
+      filePath: "C:\\tmp\\export.zip",
+    });
+    const { entries } = session.downloads();
+    expect(entries.at(-1)).toMatchObject({ guid: "guid-9", state: "completed", filePath: "C:\\tmp\\export.zip" });
+  });
+
+  it("download policy switches to silent saves and detach restores the user default", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rh-dl-test-"));
+    const applied = await session.setDownloadPolicy("silent", dir);
+    expect(applied.applied).toBe(true);
+    expect(applied.behavior).toBe("allow");
+    expect(applied.downloadPath).toBe(dir);
+    const sent = socket.sent.filter((f) => f.method === "Browser.setDownloadBehavior");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]?.params).toMatchObject({ behavior: "default" });
+    expect(sent[1]?.params).toMatchObject({ behavior: "allow", downloadPath: dir });
+    await session.detach();
+    const after = socket.sent.filter((f) => f.method === "Browser.setDownloadBehavior");
+    expect(after).toHaveLength(3);
+    expect(after[2]?.params).toMatchObject({ behavior: "default" });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("download policy set before attach re-applies on attach", async () => {
+    const { session, socket } = makeBufferSession();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rh-dl-test-"));
+    const applied = await session.setDownloadPolicy("silent", dir);
+    expect(applied.applied).toBe(true);
+    await session.attachToTab("tab-1");
+    const sent = socket.sent.filter((f) => f.method === "Browser.setDownloadBehavior");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.params).toMatchObject({ behavior: "allow", downloadPath: dir });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("download policy reports honestly when the browser channel is unavailable", async () => {
+    const { session } = makeBufferSession(true);
+    await session.attachToTab("tab-1");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rh-dl-test-"));
+    const result = await session.setDownloadPolicy("silent", dir);
+    expect(result.applied).toBe(false);
+    expect(result.note).toContain("REDHAND_MODE=cdp");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("downloadWait resolves with the finished download and treats canceled as terminal", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    const pending = session.downloadWait(0, 5000);
+    setTimeout(() => {
+      socket.emit("Browser.downloadWillBegin", {
+        guid: "g-wait",
+        suggestedFilename: "late.csv",
+        url: "https://f.test/late.csv",
+      });
+      socket.emit("Browser.downloadProgress", {
+        guid: "g-wait",
+        state: "completed",
+        receivedBytes: 8,
+        totalBytes: 8,
+        filePath: "C:\\tmp\\late.csv",
+      });
+    }, 60);
+    const entry = await pending;
+    expect(entry).toMatchObject({ state: "completed", filename: "late.csv", filePath: "C:\\tmp\\late.csv" });
+    socket.emit("Browser.downloadWillBegin", { guid: "g-cancel", suggestedFilename: "x.bin", url: "https://f.test/x.bin" });
+    socket.emit("Browser.downloadProgress", { guid: "g-cancel", state: "canceled" });
+    const canceled = await session.downloadWait(entry.ts, 5000);
+    expect(canceled.state).toBe("canceled");
+  });
+
+  it("downloadWait fails with a typed TIMEOUT listing in-flight downloads", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    socket.emit("Browser.downloadWillBegin", {
+      guid: "g-slow",
+      suggestedFilename: "slow.iso",
+      url: "https://f.test/slow.iso",
+    });
+    await expect(session.downloadWait(0, 400)).rejects.toThrow(/terminal state within 400ms[\s\S]*slow\.iso/);
+  });
+
+  it("download handlers bind once per connection — no duplicate pushes on re-attach", async () => {
+    const { session, socket } = makeBufferSession();
+    await session.attachToTab("tab-1");
+    await session.attachToTab("tab-1");
+    socket.emit("Browser.downloadWillBegin", {
+      guid: "guid-dedupe",
+      suggestedFilename: "once.csv",
+      url: "https://files.test/once.csv",
+    });
+    const { entries } = session.downloads();
+    expect(entries.filter((e) => e.guid === "guid-dedupe")).toHaveLength(1);
+  });
+
+  it("a failed user-default switch keeps silent mode and detach retries the restore", async () => {
+    let failBehavior = false;
+    const { session, socket } = makeBufferSession();
+    socket.routes.set("Browser.setDownloadBehavior", () => {
+      if (failBehavior) throw new Error("transient CDP timeout");
+      return {};
+    });
+    await session.attachToTab("tab-1");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rh-dl-test-"));
+    const silent = await session.setDownloadPolicy("silent", dir);
+    expect(silent.applied).toBe(true);
+    failBehavior = true;
+    const back = await session.setDownloadPolicy("user-default");
+    expect(back.applied).toBe(false);
+    expect(back.note).toContain("still in silent mode");
+    const before = socket.sent.filter((f) => f.method === "Browser.setDownloadBehavior").length;
+    await session.detach();
+    const after = socket.sent.filter((f) => f.method === "Browser.setDownloadBehavior").length;
+    expect(after).toBe(before + 1);
+    failBehavior = false;
+    const retry = await session.setDownloadPolicy("user-default");
+    expect(retry.applied).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   it("reports the download channel unavailable when setDownloadBehavior is rejected", async () => {
     const { session } = makeBufferSession(true);
     await session.attachToTab("tab-1");
@@ -706,5 +844,201 @@ describe("screenshot clip + highlight plumbing (fixture-driven)", () => {
     const { session } = makeShotSession();
     await session.attachToTab("tab-1");
     await expect(session.screenshot({ clipElementIndex: 9 })).rejects.toMatchObject({ code: "NOT_ATTACHED" });
+  });
+});
+
+describe("click variants + drag (fixture-driven)", () => {
+  function makePointerSession(opts: { hangMouse?: boolean } = {}) {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "T", url: "https://t.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Input.setInterceptDrags", () => ({}));
+    socket.routes.set("Input.dispatchDragEvent", () => ({}));
+    socket.routes.set("Input.dispatchMouseEvent", () => ({}));
+    if (opts.hangMouse) socket.hangMethods(["Input.dispatchMouseEvent"]);
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const expression = (params as { expression: string }).expression;
+      if (expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: {
+              elements: [
+                { index: 1, tag: "div", rect: { x: 10, y: 20, width: 60, height: 24 } },
+                { index: 2, tag: "div", rect: { x: 100, y: 120, width: 60, height: 24 } },
+              ],
+              piercing: PIERCING_EMPTY,
+              tampered: false,
+            },
+          },
+        };
+      }
+      if (expression.includes("liveRect")) {
+        const m = expression.match(/liveRect\((\d+)\)/);
+        const rect = m && m[1] === "2" ? { x: 100, y: 120, width: 60, height: 24 } : { x: 10, y: 20, width: 60, height: 24 };
+        return { result: { type: "object", value: { rect } } };
+      }
+      if (expression.includes("tagOf")) return { result: { type: "string", value: "div" } };
+      if (expression.includes("scrollIntoView")) return { result: { type: "object", value: { done: true } } };
+      if (expression.includes("MutationObserver")) return { result: { type: "boolean", value: true } };
+      return { result: { type: "undefined" } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket), { inputTimeoutMs: 400 });
+    return { session, socket };
+  }
+
+  function mouseFrames(socket: RoutingSocket): Array<{ type: string; button?: string; buttons?: number; clickCount?: number; x?: number; y?: number }> {
+    return socket.sent
+      .filter((f) => f.method === "Input.dispatchMouseEvent")
+      .map((f) => f.params as { type: string; button?: string; buttons?: number; clickCount?: number; x?: number; y?: number });
+  }
+
+  it("right click dispatches a trusted right-button press/release pair", async () => {
+    const { session, socket } = makePointerSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await session.click(1, "fast", undefined, { button: "right" });
+    const frames = mouseFrames(socket);
+    const pressed = frames.find((f) => f.type === "mousePressed");
+    const released = frames.find((f) => f.type === "mouseReleased");
+    expect(pressed).toMatchObject({ button: "right", buttons: 2, clickCount: 1 });
+    expect(released).toMatchObject({ button: "right", buttons: 0, clickCount: 1 });
+  });
+
+  it("middle click uses the middle-button bitmask", async () => {
+    const { session, socket } = makePointerSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await session.click(1, "fast", undefined, { button: "middle" });
+    const pressed = mouseFrames(socket).find((f) => f.type === "mousePressed");
+    expect(pressed).toMatchObject({ button: "middle", buttons: 4, clickCount: 1 });
+  });
+
+  it("double click sends two pairs with the click count rising 1 then 2", async () => {
+    const { session, socket } = makePointerSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await session.click(1, "fast", undefined, { count: 2 });
+    const frames = mouseFrames(socket).filter((f) => f.type === "mousePressed" || f.type === "mouseReleased");
+    expect(frames.map((f) => f.type + ":" + f.clickCount)).toEqual([
+      "mousePressed:1",
+      "mouseReleased:1",
+      "mousePressed:2",
+      "mouseReleased:2",
+    ]);
+  });
+
+  it("triple click sends three pairs with click counts 1, 2, 3", async () => {
+    const { session, socket } = makePointerSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await session.click(1, "fast", undefined, { count: 3 });
+    const frames = mouseFrames(socket).filter((f) => f.type === "mousePressed" || f.type === "mouseReleased");
+    expect(frames.map((f) => f.type + ":" + f.clickCount)).toEqual([
+      "mousePressed:1",
+      "mouseReleased:1",
+      "mousePressed:2",
+      "mouseReleased:2",
+      "mousePressed:3",
+      "mouseReleased:3",
+    ]);
+  });
+
+  it("holdMs keeps the variant path honest when trusted input times out", async () => {
+    const { session } = makePointerSession({ hangMouse: true });
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.click(1, "fast", undefined, { holdMs: 1000 })).rejects.toThrow(
+      /fallback only covers plain left clicks/,
+    );
+  });
+
+
+  it("variant clicks time out with a typed error instead of a DOM fallback", async () => {
+    const { session } = makePointerSession({ hangMouse: true });
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.click(1, "fast", undefined, { button: "right" })).rejects.toThrow(
+      /fallback only covers plain left clicks/,
+    );
+  });
+
+  it("drag presses, steps along a graded path and releases at the destination", async () => {
+    const { session, socket } = makePointerSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    const result = await session.drag(1, 2, "fast");
+    expect(result.transport).toBe("mouse-events");
+    expect(result.from).toEqual({ x: 40, y: 32 });
+    expect(result.to).toEqual({ x: 130, y: 132 });
+    expect(socket.sent.some((f) => f.method === "Input.setInterceptDrags")).toBe(false);
+    expect(socket.sent.some((f) => f.method === "Input.dispatchDragEvent")).toBe(false);
+    const frames = mouseFrames(socket);
+    const pressed = frames.find((f) => f.type === "mousePressed");
+    expect(pressed).toMatchObject({ x: 40, y: 32, buttons: 1, clickCount: 1 });
+    const moves = frames.filter((f) => f.type === "mouseMoved" && f.buttons === 1);
+    expect(moves.length).toBeGreaterThanOrEqual(4);
+    /* Every held move must name its button — a dropped button mid-path
+       disengages Chrome's native drag controller (found live, Chromium 160). */
+    expect(moves.every((m) => m.button === "left" && m.buttons === 1)).toBe(true);
+    expect(moves.at(-1)).toMatchObject({ x: 130, y: 132, buttons: 1 });
+    const released = frames.find((f) => f.type === "mouseReleased");
+    expect(released).toMatchObject({ x: 130, y: 132, buttons: 0 });
+  });
+
+  it("drag reports NOT_ATTACHED when the destination index vanished", async () => {
+    const { session, socket } = makePointerSession();
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const expression = (params as { expression: string }).expression;
+      if (expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: {
+              elements: [
+                { index: 1, tag: "div", rect: { x: 10, y: 20, width: 60, height: 24 } },
+                { index: 9, tag: "div", rect: { x: 100, y: 120, width: 60, height: 24 } },
+              ],
+              piercing: PIERCING_EMPTY,
+              tampered: false,
+            },
+          },
+        };
+      }
+      if (expression.includes("liveRect")) {
+        const m = expression.match(/liveRect\((\d+)\)/);
+        const rect = m && m[1] === "9" ? null : { x: 10, y: 20, width: 60, height: 24 };
+        return { result: { type: "object", value: { rect } } };
+      }
+      if (expression.includes("tagOf")) return { result: { type: "string", value: "div" } };
+      if (expression.includes("scrollIntoView")) return { result: { type: "object", value: { done: true } } };
+      if (expression.includes("MutationObserver")) return { result: { type: "boolean", value: true } };
+      return { result: { type: "undefined" } };
+    });
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.drag(1, 9, "fast")).rejects.toThrow(/no longer exists/);
+  });
+
+  it("drag times out with a typed TIMEOUT in occluded tabs instead of pretending", async () => {
+    const { session } = makePointerSession({ hangMouse: true });
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.drag(1, 2, "fast")).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+
+  it("drag accepts explicit viewport coordinates as the destination", async () => {
+    const { session, socket } = makePointerSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    const result = await session.drag(1, { x: 300, y: 200 }, "fast");
+    expect(result.to).toEqual({ x: 300, y: 200 });
+    const moves = mouseFrames(socket).filter((f) => f.type === "mouseMoved" && f.buttons === 1);
+    expect(moves.at(-1)).toMatchObject({ x: 300, y: 200, buttons: 1 });
+    const released = mouseFrames(socket).find((f) => f.type === "mouseReleased");
+    expect(released).toMatchObject({ x: 300, y: 200 });
   });
 });

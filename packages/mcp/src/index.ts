@@ -32,6 +32,14 @@ export const AGENT_INSTRUCTIONS = [
   "- browser_tabs lists tabs with target ids; pass tab:<targetId> to ANY tool to operate that tab in the background — the user's focused tab is never disturbed.",
   "- browser_navigate / browser_create_tab move and open pages as trusted navigations (a new tab opens in the background). browser_switch_tab only changes the default tab and never raises it unless bringToFront is set.",
   "",
+  "Clicking and dragging:",
+  "- browser_click takes variants: button 'right' (context menus — snapshot right after), 'middle' (opens the link in a background tab — then browser_tabs + tab:<targetId> to operate it), count 2/3 for double/triple, holdMs for press-and-hold.",
+  "- browser_drag moves an element onto another element or coordinates (sliders, sortable lists, kanban, drop zones) — trusted pressed-mouse input that carries the browser's own HTML5 drag-and-drop and legacy handlers alike.",
+  "",
+  "Downloads without dialogs:",
+  "- browser_downloads_policy (opt-in, browser-wide) points every download at a folder and saves silently — the OS Save-As dialog never opens. It stays in effect until detach restores the user's default; the human's own downloads follow it too, so switch it back or detach when the task is done.",
+  "- browser_download_wait blocks until the download finishes and returns its absolute file path — feed that path into browser_upload to move the file elsewhere.",
+  "",
   "Two behaviors to expect:",
   "- Indices go stale after navigation or DOM changes. The tools tell you ('take a new snapshot') — re-snapshot, never retry a stale index.",
   "- Credential-field VALUES are redacted in snapshots. Type into them normally; do not try to read them.",
@@ -64,6 +72,9 @@ export interface RedhandServer {
   hub: BridgeHub | null;
   /** Attaches to the browser (lazily on first tool call in bridge mode). */
   getSession: () => Promise<BrowserSession>;
+  /** The live session without connecting one — shutdown hooks use this to
+   *  restore user-visible browser state only when a session actually exists. */
+  peekSession: () => BrowserSession | null;
 }
 
 /** Build an McpServer whose tools lazily attach to the local browser. */
@@ -118,7 +129,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "4.1.0" }, { instructions: AGENT_INSTRUCTIONS });
+  const server = new McpServer({ name: "redhand", version: "4.2.0" }, { instructions: AGENT_INSTRUCTIONS });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
@@ -130,15 +141,25 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
       }
     });
   }
-  return { server, hub, getSession: sessionForTool("__default__") };
+  return { server, hub, getSession: sessionForTool("__default__"), peekSession: () => state.session };
 }
 
 /**
  * Stdio EOF: the MCP client is gone. Tear the loopback hub down (its listening
  * socket would otherwise hold the process open behind a dead pipe) and exit.
  */
-function shutdownAfterStdioClose(hub: BridgeHub | null): void {
-  process.stderr.write("redhand: stdio closed — bridge hub shut down\n");
+async function shutdownAfterStdioClose(server: RedhandServer, hub: BridgeHub | null): Promise<void> {
+  process.stderr.write("redhand: stdio closed — restoring browser state and shutting down\n");
+  const live = server.peekSession();
+  if (live !== null) {
+    /* A silent download policy is browser-wide: restore the user's own
+       behavior even when the agent never detached. Bounded so a dead
+       connection cannot hang shutdown. */
+    await Promise.race([
+      live.downloadRestore().catch(() => undefined),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
+  }
   hub?.close();
   process.exit(0);
 }
@@ -152,10 +173,13 @@ export async function main(): Promise<void> {
   if (mainStarted) return;
   mainStarted = true;
   const mode = (process.env["REDHAND_MODE"] === "cdp" ? "cdp" : "bridge") as "bridge" | "cdp";
-  const { server, hub } = createServer({ mode });
+  const created = createServer({ mode });
+  const { server, hub } = created;
   // Register the EOF hook before anything that can await: a client that dies
   // mid-startup must not leave a hub holding the port behind a dead pipe.
-  process.stdin.once("end", () => shutdownAfterStdioClose(hub));
+  process.stdin.once("end", () => {
+    void shutdownAfterStdioClose(created, hub);
+  });
   if (mode === "bridge" && hub !== null) {
     // Bind BEFORE announcing. v0.2.0 logged "listening" here without ever
     // calling hub.start(), so the extension got connection-refused (issue #1).

@@ -36,6 +36,8 @@ import {
   type ResolveMatch,
 } from "@redhand/core";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 /**
  * BrowserSession — one attached tab of the user's real browser.
@@ -68,6 +70,18 @@ export interface DownloadEntry {
   url: string;
   receivedBytes?: number;
   totalBytes?: number;
+  /** Absolute path on the browser machine once state is completed. */
+  filePath?: string;
+}
+
+/** Click variants beyond the plain left single click. */
+export interface ClickVariants {
+  /** Mouse button — right opens context menus, middle opens background tabs. */
+  button?: "left" | "right" | "middle";
+  /** 1 = single, 2 = double, 3 = triple click. */
+  count?: 1 | 2 | 3;
+  /** Press-and-hold duration in ms before release (sliders, hold-to-confirm). */
+  holdMs?: number;
 }
 
 const networkRequestSchema = z.object({
@@ -109,6 +123,7 @@ const downloadProgressSchema = z.object({
   state: z.string(),
   receivedBytes: z.number().optional(),
   totalBytes: z.number().optional(),
+  filePath: z.string().optional(),
 });
 const boxModelSchema = z.object({
   model: z.object({
@@ -252,6 +267,24 @@ const TOAST_PULSE_STYLE = "width:8px;height:8px;border-radius:50%;background:#FF
 const MAX_NETWORK_BUFFER = 1000;
 const MAX_CONSOLE_BUFFER = 1000;
 const MAX_DOWNLOAD_BUFFER = 200;
+
+/** Graded drag path — Chrome's drag controller engages a drag only on
+ *  movement it can track (a single jump does not start one; verified on
+ *  Chromium 160): interpolate 4-12 steps with short delays. */
+function dragPath(from: Point, to: Point): Array<{ x: number; y: number; delayMs: number }> {
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  const steps = Math.max(6, Math.min(14, Math.round(dist / 16)));
+  const path: Array<{ x: number; y: number; delayMs: number }> = [];
+  for (let i = 1; i <= steps; i++) {
+    path.push({
+      x: from.x + ((to.x - from.x) * i) / steps,
+      y: from.y + ((to.y - from.y) * i) / steps,
+      delayMs: 30 + (i % 3) * 8,
+    });
+  }
+  return path;
+}
+const DOWNLOAD_POLL_MS = 150;
 /** Per-input-event timeout: background/occluded tabs can stall trusted
  *  input dispatch indefinitely — fail fast into the DOM-level fallback. */
 const DEFAULT_INPUT_TIMEOUT_MS = 8_000;
@@ -327,6 +360,16 @@ export class BrowserSession {
   private readonly consoleBuffer: ConsoleEntry[] = [];
   private readonly downloadBuffer: DownloadEntry[] = [];
   private downloadsAvailable = false;
+  /** Download policy — the user's own Chrome behavior until the agent opts
+   *  into silent saves via setDownloadPolicy. */
+  private downloadPolicy: "user-default" | "silent" = "user-default";
+  private downloadDir: string | null = null;
+  /** What the BROWSER currently holds — tracked separately from the desired
+   *  policy so a failed restore is retried instead of forgotten. */
+  private browserApplied: "default" | "allow" = "default";
+  /** Download event handlers bind once per connection; every attach reuses
+   *  them instead of stacking duplicate handlers (duplicate pushes). */
+  private downloadsBound = false;
   private readonly rng: Rng = new Rng();
   private readonly inputTimeoutMs: number;
   private readonly loadEventTimeoutMs: number;
@@ -757,25 +800,53 @@ export class BrowserSession {
     try {
       /* Browser.enable no longer exists in modern Chromium — download events
          ride on setDownloadBehavior(eventsEnabled) alone. */
-      await this.cdp.send("Browser.setDownloadBehavior", { behavior: "default", eventsEnabled: true });
-      this.cdp.on("Browser.downloadWillBegin", (raw) => {
-        const p = downloadWillBeginSchema.parse(raw);
-        this.pushDownload({ ts: Date.now(), guid: p.guid, state: "started", filename: p.suggestedFilename, url: scrubUrl(p.url) });
-      });
-      this.cdp.on("Browser.downloadProgress", (raw) => {
-        const p = downloadProgressSchema.parse(raw);
-        const entry = this.downloadBuffer.findLast((e) => e.guid === p.guid);
-        if (entry) {
-          entry.state = p.state;
-          if (p.receivedBytes !== undefined) entry.receivedBytes = p.receivedBytes;
-          if (p.totalBytes !== undefined) entry.totalBytes = p.totalBytes;
-        } else {
-          this.pushDownload({ ts: Date.now(), guid: p.guid, state: p.state, url: "" });
-        }
-      });
+      await this.applyDownloadBehavior();
+      this.bindDownloadHandlers();
       this.downloadsAvailable = true;
     } catch {
-      this.downloadsAvailable = false;
+      /* A later attach whose policy re-apply failed must not un-report a
+         channel that is already bound and delivering events. */
+      if (!this.downloadsBound) this.downloadsAvailable = false;
+    }
+  }
+
+  /** Browser-level download events bind once per connection. */
+  private bindDownloadHandlers(): void {
+    if (this.downloadsBound) return;
+    this.downloadsBound = true;
+    this.cdp.on("Browser.downloadWillBegin", (raw) => {
+      const p = downloadWillBeginSchema.parse(raw);
+      this.pushDownload({ ts: Date.now(), guid: p.guid, state: "started", filename: p.suggestedFilename, url: scrubUrl(p.url) });
+    });
+    this.cdp.on("Browser.downloadProgress", (raw) => {
+      const p = downloadProgressSchema.parse(raw);
+      const entry = this.downloadBuffer.findLast((e) => e.guid === p.guid);
+      if (entry) {
+        entry.state = p.state;
+        if (p.receivedBytes !== undefined) entry.receivedBytes = p.receivedBytes;
+        if (p.totalBytes !== undefined) entry.totalBytes = p.totalBytes;
+        if (p.filePath !== undefined) entry.filePath = p.filePath;
+      } else {
+        /* Download already in flight when events landed (willBegin missed) —
+           keep the delivered filePath so wait→upload still gets a path. */
+        this.pushDownload({ ts: Date.now(), guid: p.guid, state: p.state, url: "", filePath: p.filePath });
+      }
+    });
+  }
+
+  /** Send the current download policy to the browser. Browser-level domain —
+   *  over the bridge relay this throws and downloads stay unavailable. */
+  private async applyDownloadBehavior(): Promise<void> {
+    if (this.downloadPolicy === "silent" && this.downloadDir !== null) {
+      await this.cdp.send("Browser.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: this.downloadDir,
+        eventsEnabled: true,
+      });
+      this.browserApplied = "allow";
+    } else {
+      await this.cdp.send("Browser.setDownloadBehavior", { behavior: "default", eventsEnabled: true });
+      this.browserApplied = "default";
     }
   }
 
@@ -966,7 +1037,11 @@ export class BrowserSession {
     return { sessionId: op.sessionId, ox: 0, oy: 0 };
   }
 
-  private async dispatchMousePath(op: TabOp, path: Array<{ x: number; y: number; delayMs: number }>): Promise<void> {
+  private async dispatchMousePath(
+    op: TabOp,
+    path: Array<{ x: number; y: number; delayMs: number }>,
+    buttons = 0,
+  ): Promise<void> {
     // Animate the visible redhand cursor along the same path client-side
     // (fire-and-forget — the real CDP events below are the trusted timeline).
     await this.cdp.evaluate(
@@ -977,40 +1052,68 @@ export class BrowserSession {
       await sleep(pt.delayMs);
       await this.cdp.send(
         "Input.dispatchMouseEvent",
-        { type: "mouseMoved", x: pt.x, y: pt.y, buttons: 0 },
+        { type: "mouseMoved", x: pt.x, y: pt.y, button: buttons === 1 ? "left" : "none", buttons },
         { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
       );
       op.cursor = { x: pt.x, y: pt.y };
     }
   }
 
-  private async pressAndRelease(op: TabOp, point: Point): Promise<void> {
-    await sleep(Math.max(60, Math.round(dwell(this.rng) * this.persona.dwellBias)));
+  /** One trusted press/release pair with the requested button, click count
+   *  and hold duration. CDP button bitmask: left=1, right=2, middle=4. A
+   *  failed release leaves the button logically down (phantom drags on the
+   *  next path), so the release is retried best-effort. */
+  private async pressOnce(
+    op: TabOp,
+    point: Point,
+    button: "left" | "right" | "middle",
+    clickCount: number,
+    holdMs: number,
+  ): Promise<void> {
     await this.cdp.evaluate(op.sessionId, `__redhand.cursorClick(${point.x}, ${point.y})`);
     await this.cdp.send(
       "Input.dispatchMouseEvent",
-      { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: 1 },
+      { type: "mousePressed", x: point.x, y: point.y, button, buttons: button === "left" ? 1 : button === "right" ? 2 : 4, clickCount },
       { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
     );
-    await sleep(this.rng.int(30, 80));
-    await this.cdp.send(
-      "Input.dispatchMouseEvent",
-      { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: 1 },
-      { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
-    );
+    await sleep(holdMs);
+    const release = (): Promise<unknown> =>
+      this.cdp.send(
+        "Input.dispatchMouseEvent",
+        { type: "mouseReleased", x: point.x, y: point.y, button, buttons: 0, clickCount },
+        { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
+      );
+    await release().catch(() => release().catch(() => undefined));
     op.cursor = point;
   }
 
-  private async moveTo(op: TabOp, i: number, mode: HumanizeMode): Promise<Point> {
+  /** Press/release with the requested variants; multi-clicks send one pair
+   *  per click with the click count rising (1, 2, 3) like a real hand. The
+   *  pre-click dwell (cursor settles before the press) is part of the
+   *  humanize story — it happens once, before the first press. */
+  private async pressSequence(op: TabOp, point: Point, v: ClickVariants): Promise<void> {
+    const button = v.button ?? "left";
+    const count = v.count ?? 1;
+    await sleep(Math.max(60, Math.round(dwell(this.rng) * this.persona.dwellBias)));
+    for (let k = 1; k <= count; k++) {
+      await this.pressOnce(op, point, button, k, k === count ? (v.holdMs ?? this.rng.int(30, 80)) : this.rng.int(30, 80));
+      if (k < count) await sleep(this.rng.int(60, 140));
+    }
+  }
+
+  /** Scroll an element into view, verify the live element's tag against the
+   *  snapshot (a page reassigning what index i points to gets surfaced, not
+   *  clicked or dragged into), and return its live viewport center. */
+  private async locateElement(
+    op: TabOp,
+    i: number,
+  ): Promise<{ center: Point; route: { sessionId: string; ox: number; oy: number } }> {
     const route = this.routeFor(op, i);
     await this.scrollToElement(op, route, i);
     const rect = await coreLiveRect(this.cdp, route.sessionId, i);
     if (rect === null) {
       throw new RedhandError("NOT_ATTACHED", `Element index ${i} no longer exists — take a new snapshot`);
     }
-    // Tamper check: the live element's tag must match the snapshot's tag.
-    // A page reassigning what index i points to (data-redhand-id games,
-    // __redhand poisoning) gets surfaced instead of clicked.
     const snapEl = op.lastSnapshot.find((e) => e.index === i);
     const liveTag = (await session_tagOf(this.cdp, route.sessionId, i)) ?? "";
     if (snapEl && liveTag && liveTag !== snapEl.tag) {
@@ -1019,10 +1122,14 @@ export class BrowserSession {
         `Element ${i} changed identity (snapshot tag <${snapEl.tag}>, live tag <${liveTag}>) — page may be tampering; take a new snapshot`,
       );
     }
-    const center: Point = {
-      x: rect.x + route.ox + rect.width / 2,
-      y: rect.y + route.oy + rect.height / 2,
+    return {
+      center: { x: rect.x + route.ox + rect.width / 2, y: rect.y + route.oy + rect.height / 2 },
+      route,
     };
+  }
+
+  private async moveTo(op: TabOp, i: number, mode: HumanizeMode): Promise<Point> {
+    const { center } = await this.locateElement(op, i);
     if (mode === "fast") {
       await this.dispatchMousePath(op, [{ x: center.x, y: center.y, delayMs: 0 }]);
       return center;
@@ -1057,17 +1164,29 @@ export class BrowserSession {
    * click falls back to a DOM-level event and says so — the state-after
    * still tells the agent whether the click landed.
    */
-  async click(index: number, mode: HumanizeMode = "natural", tab?: string): Promise<{ point: Point | null; via: "input" | "dom"; warning?: string }> {
+  async click(
+    index: number,
+    mode: HumanizeMode = "natural",
+    tab?: string,
+    variants: ClickVariants = {},
+  ): Promise<{ point: Point | null; via: "input" | "dom"; warning?: string }> {
     const op = await this.opFor(tab);
     try {
       const point = await this.moveTo(op, index, mode);
-      await this.pressAndRelease(op, point);
+      await this.pressSequence(op, point, variants);
       await this.announceOn(op, "watching");
       void this.broadcastToast(`clicking "${this.labelFor(op, index)}"`, `in: ${op.title}`).catch(() => undefined);
       return { point, via: "input" };
     } catch (err) {
       if (!(err instanceof RedhandError) || err.code !== "TIMEOUT") {
         throw err;
+      }
+      if ((variants.button ?? "left") !== "left" || (variants.count ?? 1) !== 1 || (variants.holdMs ?? 0) > 0) {
+        throw new RedhandError(
+          "TIMEOUT",
+          `trusted input dispatch timed out for a ${variants.button ?? "left"} x${variants.count ?? 1} click (tab likely occluded or in a background window) — the DOM-level fallback only covers plain left clicks; raise the tab (browser_switch_tab bringToFront) and retry`,
+          err,
+        );
       }
       const route = this.routeFor(op, index);
       const dom = await coreDomClick(this.cdp, route.sessionId, index);
@@ -1088,6 +1207,68 @@ export class BrowserSession {
     const op = await this.opFor(tab);
     const point = await this.moveTo(op, index, mode);
     return { point };
+  }
+
+  /** Resolve the drag destination: an identity-checked live center for an
+   *  index target, a pass-through for explicit viewport coordinates. */
+  private async dragTargetPoint(op: TabOp, to: number | Point): Promise<Point> {
+    if (typeof to !== "number") return to;
+    const { center } = await this.locateElement(op, to);
+    return center;
+  }
+
+  /**
+   * Drag an indexed element onto another element or viewport coordinates.
+   * Trusted input throughout: press at the source, move along a graded
+   * stepped path with the button held (Chrome's drag controller needs
+   * graded movement — a single jump does not start a drag; verified on
+   * Chromium 160), release at the destination. The browser's NATIVE
+   * drag-and-drop (draggable=true) and legacy mouse handlers are both
+   * carried by the same pressed-mouse path.
+   */
+  async drag(
+    fromIndex: number,
+    to: number | Point,
+    mode: HumanizeMode = "natural",
+    tab?: string,
+  ): Promise<{ from: Point; to: Point; transport: "mouse-events" }> {
+    const op = await this.opFor(tab);
+    const from = await this.moveTo(op, fromIndex, mode);
+    const target = await this.dragTargetPoint(op, to);
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 },
+      { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
+    );
+    try {
+      await this.dispatchMousePath(op, dragPath(from, target), 1);
+    } catch (err) {
+      /* A failed held path must not leave the button down — the next
+         humanized move path would execute as a phantom drag. */
+      await this.cdp
+        .send(
+          "Input.dispatchMouseEvent",
+          {
+            type: "mouseReleased",
+            x: op.cursor?.x ?? from.x,
+            y: op.cursor?.y ?? from.y,
+            button: "left",
+            buttons: 0,
+            clickCount: 1,
+          },
+          { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
+        )
+        .catch(() => undefined);
+      throw err;
+    }
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mouseReleased", x: target.x, y: target.y, button: "left", buttons: 0, clickCount: 1 },
+      { sessionId: op.sessionId, timeoutMs: this.inputTimeoutMs },
+    );
+    await this.announceOn(op, "watching");
+    void this.broadcastToast(`dragging "${this.labelFor(op, fromIndex)}"`, `in: ${op.title}`).catch(() => undefined);
+    return { from, to: target, transport: "mouse-events" };
   }
 
   /** Type text into an indexed field with the requested humanize mode. */
@@ -1469,6 +1650,99 @@ export class BrowserSession {
     return { entries, available: this.downloadsAvailable };
   }
 
+  /** Opt the whole browser into silent downloads (no Save-As dialog, files
+   *  land in `folder`) or hand behavior back to the user's own settings. */
+  async setDownloadPolicy(
+    mode: "silent" | "user-default",
+    folder?: string,
+  ): Promise<{ behavior: string; downloadPath: string | null; applied: boolean; note: string }> {
+    if (mode === "silent") {
+      const dir = folder ?? process.env.REDHAND_DOWNLOAD_DIR ?? path.join(os.homedir(), "Downloads", "redhand");
+      if (!path.isAbsolute(dir)) {
+        throw new RedhandError(
+          "VALIDATION",
+          `download folder must be an absolute path — Chrome resolves a relative one against its own working directory, not yours: "${dir}"`,
+        );
+      }
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+      } catch (err) {
+        throw new RedhandError("VALIDATION", `cannot create download folder "${dir}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+      this.downloadPolicy = "silent";
+      this.downloadDir = dir;
+    } else {
+      this.downloadPolicy = "user-default";
+      this.downloadDir = null;
+    }
+    const behavior = mode === "silent" ? "allow" : "default";
+    try {
+      await this.applyDownloadBehavior();
+      return {
+        behavior,
+        downloadPath: this.downloadDir,
+        applied: true,
+        note:
+          "browser-wide: every download in this browser now follows this policy (the human's own included) until detach or shutdown restores their default",
+      };
+    } catch (err) {
+      /* Desired policy is kept — a failed user-default switch must RETRY
+         (next attach, detach, shutdown) while the browser still holds
+         silent mode, or the human loses their Save-As dialog indefinitely. */
+      const stale =
+        this.browserApplied === "allow" && behavior === "default"
+          ? " NOTE: the browser is still in silent mode — the human's downloads follow it until a retry succeeds (next attach, detach, or shutdown)."
+          : "";
+      return {
+        behavior,
+        downloadPath: this.downloadDir,
+        applied: false,
+        note: `policy saved but not applied — the browser-level channel is unavailable right now (${err instanceof Error ? err.message : String(err)}); it retries on the next attach and on detach.${stale} Over the bridge extension browser-level calls never work — attach with REDHAND_MODE=cdp`,
+      };
+    }
+  }
+
+  /** Best-effort restore of the user's download behavior — used by detach
+   *  and process shutdown whenever the browser actually holds silent mode. */
+  async downloadRestore(): Promise<void> {
+    if (this.browserApplied !== "allow") return;
+    try {
+      await this.cdp.send("Browser.setDownloadBehavior", { behavior: "default", eventsEnabled: true });
+      this.browserApplied = "default";
+      this.downloadPolicy = "user-default";
+      this.downloadDir = null;
+    } catch (err) {
+      /* Desired policy stays as-is so the next attach retries the restore. */
+      process.stderr.write(
+        `redhand: download-behavior restore failed (${err instanceof Error ? err.message : String(err)}) — will retry on next attach\n`,
+      );
+    }
+  }
+
+  /** Resolve with the most recent download that began after `since` and has
+   *  reached a terminal state (completed/canceled); TIMEOUT past deadline. */
+  async downloadWait(since: number, timeoutMs: number): Promise<DownloadEntry> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const entry = this.downloadBuffer.findLast(
+        (e) => e.ts > since && (e.state === "completed" || e.state === "canceled"),
+      );
+      if (entry) return entry;
+      if (Date.now() >= deadline) {
+        const inflight = this.downloadBuffer
+          .filter((e) => e.ts > since)
+          .map((e) => `${e.state} "${e.filename ?? "?"}"`);
+        throw new RedhandError(
+          "TIMEOUT",
+          `no download reached a terminal state within ${timeoutMs}ms${
+            inflight.length ? ` — still in flight: ${inflight.join(", ")}` : " — no download began after the given timestamp"
+          }`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, DOWNLOAD_POLL_MS));
+    }
+  }
+
   /** Resolve when the page has been mutation-quiet for 450ms (5s cap). */
   async waitSettled(tab?: string): Promise<boolean> {
     return this.waitSettledOn(await this.opFor(tab));
@@ -1498,10 +1772,13 @@ export class BrowserSession {
       }
       op.frames.clear();
       op.frameIndexes.clear();
-      await this.cdp.detachFromTarget(op.sessionId);
+      await this.cdp.detachFromTarget(op.sessionId).catch(() => undefined);
       this.ops.delete(op.targetId);
       this.opsBySession.delete(op.sessionId);
       this.op = null;
     }
+    /* Restore on what the browser HOLDS, not on the desired policy — a
+       failed user-default switch above must still be undone here. */
+    await this.downloadRestore();
   }
 }
