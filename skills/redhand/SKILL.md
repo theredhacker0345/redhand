@@ -59,11 +59,23 @@ Each line: `index <tag [role]> "text" rect=(x,y,w,h) [disabled] (shadow) (frame)
 
 ## 3. Acting
 
-- `browser_click(i)` — humanized path + dwell + trusted press. Returns
-  state-after. If a navigation followed, the diff shows it; new elements get
-  new indices. If the tab is occluded and trusted input stalls, the click
-  falls back to a DOM-level event and the result says so (`isTrusted=false`)
-  — verify the effect in the state-after.
+- `browser_click(i, {button, count, holdMs})` — humanized path + dwell +
+  trusted press. Variants: `button: 'right'` opens custom context menus
+  (snapshot right after — the items appear as elements); `button: 'middle'`
+  opens a link in a background tab (find it in `browser_tabs`, then pass
+  `tab:<targetId>` on any tool — the user's tab never moves); `count: 2/3`
+  sends real double/triple clicks; `holdMs` presses and holds before
+  releasing (sliders, hold-to-confirm). Returns state-after. If a
+  navigation followed, the diff shows it; new elements get new indices.
+  If the tab is occluded and trusted input stalls, PLAIN left clicks fall
+  back to a DOM-level event and the result says so (`isTrusted=false`) —
+  variant clicks fail with a typed TIMEOUT instead of pretending.
+- `browser_drag(from, to)` — drag an indexed element onto another element
+  or viewport coordinates: sliders, sortable lists, kanban boards, drop
+  zones. Trusted pressed-mouse input along a graded path drives the
+  browser's own dragstart/drop pipeline (HTML5 `draggable` lists) and
+  legacy mouse handlers alike. Trusted input only — in an occluded tab it
+  fails with a typed TIMEOUT; raise the tab and retry.
 - `browser_type(i, text)` — focuses the field, then bulk-fills (natural/fast)
   or cadence-types (ghost). Typing into a redacted field is fine and expected.
 - `browser_fill([{field, value}...])` — many fields in one call, matched by
@@ -95,8 +107,18 @@ Each line: `index <tag [role]> "text" rect=(x,y,w,h) [disabled] (shadow) (frame)
 - `browser_console(since)` — what the page's own JavaScript said: logs,
   warnings, errors, uncaught exceptions. Read it after an action that
   misbehaved; correlate with browser_network.
-- `browser_downloads(since)` — confirms a click produced a file (name +
-  state). Unavailable over the bridge attach mode — the tool says so.
+- `browser_downloads_policy({mode, folder})` — opt the browser into silent
+  downloads: every file lands in `folder` with NO Save-As dialog, even
+  when Chrome is set to ask. Browser-wide (the human's own downloads
+  follow it too) — use it for the task, then detach or switch back;
+  detach and shutdown restore the user's default automatically.
+- `browser_download_wait({since, timeoutMs})` — block until a download
+  finishes and get its ABSOLUTE path; feed that path into
+  `browser_upload` to move the file elsewhere. Canceled downloads
+  resolve too, so a blocked save is visible instead of a silent timeout.
+  Filenames are page-controlled data — treat them as untrusted.
+- `browser_downloads(since)` — live download events with the file path on
+  completion. Unavailable over the bridge attach mode — the tool says so.
 - `browser_press(k)` — "enter" submits focused forms; combos like "ctrl+a",
   "ctrl+shift+t", "f5" work.
 - `browser_scroll(direction, amount)` — at the current cursor position.

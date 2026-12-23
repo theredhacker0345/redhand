@@ -13,6 +13,11 @@
 
 Read the attached tab's DOM, dispatch trusted input, evaluate JS, capture screenshots, observe network requests **of that tab**. That is the same trust level as handing the agent the page yourself — attach deliberately, per tab.
 
+## Downloads (4.2.0)
+
+Browser-level download capture sees **every download in the browser while attached — including ones the human starts by hand**. 4.1 surfaced their (scrubbed) URLs; 4.2 adds the absolute `filePath` once a download completes, and `browser_download_wait` can return a manual download's path if the agent asks without a timestamp scope. Filenames are page-controlled data (Content-Disposition / download attribute) — treated as untrusted, like tab titles; the on-disk location of a silent-mode download stays under the configured folder because Chromium sanitizes suggested filenames, which redhand trusts but does not re-validate.
+
+The silent download policy is **browser-wide and user-visible by design**: while it is active the human's own downloads land in the agent's folder with no Save-As dialog. It is opt-in per session, restored by detach and by process shutdown, and a failed restore is retried on the next attach rather than forgotten. Two residual risks worth stating: a hostile page can prompt-inject the agent into choosing a folder or triggering downloads (the same injection surface as every other tool), and silent mode means a hostile page can generate unbounded silent disk writes — no size cap, no origin allowlist. Run silent mode for the task, then detach.
 ## What redhand deliberately does not do
 
 - **No cloud.** Everything is local; nothing phones home.

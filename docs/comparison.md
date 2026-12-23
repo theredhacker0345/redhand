@@ -1,8 +1,10 @@
 # redhand vs the field (researched 2026-11-21, verified against redhand v4.0.0)
 
-> Status note: the redhand column describes **shipped v4.0.0** behavior — the
+> Status note: the redhand column describes **shipped v4.2.0** behavior — the
 > 🚧 marks of the original 2026-11-21 research are all landed.
-> Every competitor cell was verified against live sources on 2026-11-21 — links below.
+> Competitor cells were verified against live sources on 2026-11-21; the two
+> v4.2.0 capability rows below mark only the redhand column (competitor cells
+> pending re-verification, marked —).
 
 | Capability | **redhand** 🚧 | [Playwright MCP](https://github.com/microsoft/playwright-mcp) (MS) | [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) (Google) | [Browser MCP](https://browsermcp.io) | [stealth-browser-mcp](https://github.com/vibheksoni/stealth-browser-mcp) | [browser-use](https://github.com/browser-use/browser-use) | [ghost-cursor](https://www.npmjs.com/package/ghost-cursor) |
 |---|---|---|---|---|---|---|---|
@@ -21,6 +23,9 @@
 | Chrome / **Brave** / Edge support | ✅ all Chromium | ✅ | Chrome only-ish | Chrome | Chrome-family | ✅ | ✅ |
 | Self-hosted, local-only | ✅ (BSL 1.1 — free for individuals/security research) | ✅ | ✅ | 🟡 free tier, closed extension | ✅ | ✅ | ✅ |
 | **Security-research / bounty workflow** positioning | ✅ the niche | ❌ | ❌ | ❌ | 🟡 stealth-scraping | ❌ | ❌ |
+| **Drag-and-drop** (HTML5 `draggable` + legacy handlers, humanized path) | ✅ v4.2.0 | — | — | — | — | — | — |
+| **Silent download control** (no OS Save-As dialog, absolute path back, agent-driveable download→upload loop) | ✅ v4.2.0 | — | — | — | — | — | — |
+| **Click variants** (right/middle/double/triple/press-and-hold, trusted input) | ✅ v4.2.0 | — | — | — | — | — | — |
 
 Legend: ✅ yes · 🟡 partial/workaround · ❌ no · 🚧 redhand v1 target · 🔜 phase-2
 

@@ -56,9 +56,9 @@ The hub binds `127.0.0.1` only and closes any connection that cannot prove the t
 - Browser already launched with `--remote-debugging-port` → set `REDHAND_MODE=cdp` and connect directly (note: that port is unauthenticated — any local process can use it; prefer the bridge).
 - `redhand setup` (from the CLI package) creates a desktop launcher for your real profile.
 
-## Tools (22)
+## Tools (25)
 
-`browser_snapshot` · `browser_click` · `browser_type` · `browser_press` (modifier combos: `ctrl+a`, `ctrl+shift+t`, `f5`) · `browser_scroll` · `browser_select` · `browser_hover` · `browser_evaluate` · `browser_screenshot` (clip + highlight) · `browser_wait_settled` · `browser_network` · `browser_extract` (tables → header-keyed JSON) · `browser_fill` (many fields, one call) · `browser_await` (semantic condition waits) · `browser_console` · `browser_downloads` · `browser_navigate` (trusted CDP navigation) · `browser_tabs` · `browser_create_tab` (opens in the background) · `browser_switch_tab`
+`browser_snapshot` · `browser_click` · `browser_type` · `browser_press` (modifier combos: `ctrl+a`, `ctrl+shift+t`, `f5`) · `browser_scroll` · `browser_select` · `browser_hover` · `browser_evaluate` · `browser_screenshot` (clip + highlight) · `browser_wait_settled` · `browser_network` · `browser_extract` (tables → header-keyed JSON) · `browser_fill` (many fields, one call) · `browser_await` (semantic condition waits) · `browser_console` · `browser_downloads` · `browser_navigate` (trusted CDP navigation) · `browser_tabs` · `browser_create_tab` (opens in the background) · `browser_switch_tab` · `browser_downloads_policy` (silent downloads, no dialogs) · `browser_download_wait` (blocks for the absolute file path) · `browser_drag` (HTML5 DnD + legacy handlers) — and `browser_click` takes button/count/hold variants
 
 Every action returns the fresh snapshot diff + url/title + the network requests it fired — the agent sees the state *after* its action, in one round-trip.
 
@@ -105,6 +105,7 @@ Rules:
 - Snapshot values of credential fields are redacted (`[REDACTED credential field]`); screenshots mask credential fields and secret-shaped rendered text; network capture scrubs credential query params.
 - The on-page banner, cursor and cross-tab toast always tell you (and the page) when the agent is operating a tab, and which one.
 - Pages that tamper with the executor surface typed `TAMPERING` errors instead of silent mis-clicks.
+- Browser-level download capture sees every download in the browser while attached — including ones the human starts by hand. The silent download policy is opt-in, browser-wide and user-visible by design, restored on detach and on process shutdown; details in [docs/security.md](https://github.com/theredhacker0345/redhand/blob/main/docs/security.md).
 
 ## Benchmarks
 

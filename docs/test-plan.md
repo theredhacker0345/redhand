@@ -109,12 +109,20 @@ export default defineConfig({
 | key press → mapped virtual key codes | unit (RoutingSocket fixtures) | Input.dispatchKeyEvent mapping | no |
 | screenshot base64 | unit (RoutingSocket fixtures) | capture + zod envelope | no |
 | unknown key → typed VALIDATION | unit (RoutingSocket fixtures) | error discipline | no |
-| every tool handler yields content | unit (fixture session) | all 22 tools execute | no |
+| every tool handler yields content | unit (fixture session) | all 25 tools execute | no |
 | headed attach never activates the tab | unit (TabSocket fixtures) | focus-free background operation (v4.1.0) | no |
 | headless attach activates; bringToFront opt-in | unit (TabSocket fixtures) | activation policy per attach mode | no |
 | per-call tab:<targetId> routes + default op untouched | unit (TabSocket fixtures) | parallel multi-tab without switching | no |
 | createTab opens background in headed | unit (TabSocket fixtures) | new tabs never steal focus | no |
 | re-attach replaces the tab's session cleanly | unit (TabSocket fixtures) | one op per tab, no session drift | no |
+| download policy silent → allow wire-exact, detach restores default | unit (RoutingSocket fixtures) | Browser.setDownloadBehavior state machine incl. failed-restore retry (v4.2.0) | no |
+| downloadWait resolves on completed/canceled, typed TIMEOUT on expiry | unit (RoutingSocket fixtures) | download→path loop-closer (v4.2.0) | no |
+| download handlers bind once per connection | unit (RoutingSocket fixtures) | no duplicate pushes on re-attach (v4.2.0) | no |
+| click variants wire-exact (button bitmask, rising click counts, holdMs) | unit (RoutingSocket fixtures) | right/middle/double/triple/hold dispatch (v4.2.0) | no |
+| variant clicks + holdMs fail typed TIMEOUT in occluded tabs | unit (RoutingSocket fixtures) | DOM fallback covers plain left clicks only (v4.2.0) | no |
+| drag: graded pressed-mouse path, every held move names its button | unit (RoutingSocket fixtures) | Chrome's drag controller needs graded movement + button identity — found live on Chromium 160 (v4.2.0) | no |
+| drag drives native HTML5 dragstart/drop on a real page | integration (`// @integration`) | the pressed-mouse path carries the browser's own DnD pipeline (v4.2.0) | yes (RUN_INTEGRATION=1) |
+| pre-click dwell fires before the first press of every click | unit (RoutingSocket fixtures) | humanize dwell preserved through the pressSequence refactor (v4.2.0) | no |
 | vanished index → typed NOT_ATTACHED | unit (fixture session) | stale-index failure path | no |
 | real Brave: click + type + network on a live tab | integration (`// @integration`) | full operator loop | yes (RUN_INTEGRATION=1) |
 

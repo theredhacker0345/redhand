@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.1.0-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.2.0-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -49,7 +49,7 @@ browser_type(2, "you@x.com")   browser_type(3, "••••••")   browser_c
 
 ## Contents
 
-[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 22 tools](#the-22-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
+[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 25 tools](#the-25-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
 
 ---
 
@@ -211,13 +211,13 @@ Rules:
 
 ---
 
-## The 22 tools
+## The 25 tools
 
 | Group | Tools |
 |---|---|
-| **See** | `browser_snapshot` (indexed, pierced incl. cross-origin frames, redacted; `diffOnly` mode) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_console` · `browser_network` · `browser_downloads` |
-| **Act** | `browser_click` · `browser_type` · `browser_press` (combos: `ctrl+shift+t`, `f5`) · `browser_scroll` (humanized wheel plan) · `browser_select` · `browser_hover` · `browser_fill` (many fields, one call) · `browser_act` (act by visible text — fuzzy resolve, honest ambiguity) · `browser_upload` (real files into `<input type=file>`, frames included) |
-| **Wait** | `browser_wait_settled` (mutation-quiet) · `browser_await` (text / selector count / URL — typed TIMEOUT) |
+| **See** | `browser_snapshot` (indexed, pierced incl. cross-origin frames, redacted; `diffOnly` mode) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_console` · `browser_network` · `browser_downloads` (absolute file path on completion) · `browser_downloads_policy` (opt-in, browser-wide) |
+| **Act** | `browser_click` (variants: right/middle button, double/triple, press-and-hold) · `browser_drag` (HTML5 DnD + legacy handlers, humanized path) · `browser_type` · `browser_press` (combos: `ctrl+shift+t`, `f5`) · `browser_scroll` (humanized wheel plan) · `browser_select` · `browser_hover` · `browser_fill` (many fields, one call) · `browser_act` (act by visible text — fuzzy resolve, honest ambiguity) · `browser_upload` (real files into `<input type=file>`, frames included) |
+| **Wait** | `browser_wait_settled` (mutation-quiet) · `browser_await` (text / selector count / URL — typed TIMEOUT) · `browser_download_wait` (download → absolute path) |
 | **Operate** | `browser_evaluate` · `browser_extract` (tables → header-keyed JSON, cards → field maps) · `browser_navigate` (trusted CDP navigation) · `browser_tabs` · `browser_create_tab` (opens in the background) · `browser_switch_tab` (default target; never raises the tab unless `bringToFront`) |
 
 **Multi-tab without stealing focus:** every page tool accepts `tab:<targetId>` — the agent can hold and interleave several tabs at once (per-tab element indices, cursor and executor state), and all attaching happens in the background: the user keeps using their own tab while the agent works in others. Headless browsers are the one exception (background tabs cannot take trusted input there, so they activate — which is what benchmarks need).
@@ -297,6 +297,7 @@ Measured, not marketed — methodology and honest caveats in [`docs/benchmarks.m
 - **Launcher-mode warning:** `redhand setup`'s shortcut starts your real profile with `--remote-debugging-port` — CDP has **no authentication**, so while that browser runs, any local process can attach and drive it. Prefer the bridge; close the launcher browser when done.
 - **Secret redaction end to end** — snapshots redact credential values (labels stay, so the agent can type but not read), screenshots mask credential fields and secret-shaped rendered text, network capture scrubs credential query params, evaluate results are scanned for secret-shaped values.
 - **Tamper protection** — pages that lock/poison the executor, reassign element indices mid-operation, or flood the candidate set surface typed `TAMPERING` errors instead of silent mis-clicks.
+- **Downloads are browser-wide truth** — the browser-level channel sees every download while attached (the human's own included), the silent download policy is opt-in and restored on detach/shutdown, and filenames are treated as untrusted page data. Details: [docs/security.md](docs/security.md).
 - **Visibility is non-negotiable** — the operating banner, the red cursor tracing the agent's path, the cross-tab toast. You always know what's being driven and where.
 - Found a security issue? Email **ubaid0345@proton.me** — 90 days before public disclosure. Please don't open a public issue for exploitable bugs.
 
@@ -310,7 +311,7 @@ redhand/
 │   ├── core/          # CDP client (raw WebSocket, own implementation) + index layer
 │   ├── executor/      # in-page engine (TS → built to zero-dep JS, injected per page)
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
-│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 22 tools
+│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 25 tools
 │   └── cli/           # setup wizard, attach, serve
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load
@@ -379,6 +380,12 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 ---
 
 ## Release history
+
+### v4.2.0
+The no-dialogs release — agents finally own the file lifecycle:
+- **Silent downloads** — `browser_downloads_policy` opts the whole browser into saving every download to a folder with no Save-As dialog, even when Chrome is set to "ask where to save each file" (CDP `Browser.setDownloadBehavior` with `behavior: "allow"` overrides the prompt; verified live on Chromium 160). Until now such a download received every byte, then hung forever waiting for a dialog redhand cannot click, and was canceled. The policy is explicit and opt-in per session because it is browser-wide: the human's own downloads follow it too (they land in the folder with no dialog), and detach restores the user's own default. Over the bridge extension there is no browser-level channel, so the tools say so honestly instead of pretending. Default folder: `REDHAND_DOWNLOAD_DIR` env or `~/Downloads/redhand`.
+- **The absolute path comes back** — `Browser.downloadProgress` carries `filePath` on completion (verified on Chromium 160), surfaced on `browser_downloads` and returned by the new `browser_download_wait` (blocks for a download that began after `since`; typed TIMEOUT on expiry; canceled downloads resolve so a blocked save is visible instead of silent). The full loop is now agent-driveable: policy → trigger the download → wait → `browser_upload` with the returned path.
+- **Pointer completion** — `browser_click` grows the variants agents kept hand-rolling around: `button` right/middle (right opens custom context menus that then appear in the snapshot; middle opens links in a background tab — the natural pairing with per-call multi-tab: middle-click three results, operate each via `tab:<targetId>`, the user's tab never moves), `count` for real double/triple clicks, and `holdMs` for press-and-hold UIs. And the last missing pointer interaction ships: `browser_drag` — element → element or coordinates, pressed-mouse input along a graded stepped path (Chrome's drag controller needs graded movement — a single jump starts nothing), driving the browser's own native dragstart/dragover/drop pipeline for HTML5 `draggable` lists and legacy mouse handlers alike. Variant clicks and drags are trusted-input only and say so honestly in occluded tabs. 25 tools.
 
 <details>
 <summary><strong>v4.0.x — the hardening line</strong></summary>

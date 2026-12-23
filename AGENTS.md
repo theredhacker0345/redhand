@@ -23,10 +23,10 @@ Per-package scripts live in each `packages/*/package.json` and are invoked via t
 | `packages/core/` | Thin raw-CDP-over-WebSocket client (`CdpClient`, `SocketLike`) + element index layer (snapshot, live rects, diffs) |
 | `packages/executor/` | The zero-dependency in-page engine shipped as a single injectable source string (`EXECUTOR_SOURCE`) |
 | `packages/humanize/` | Mouse Bezier curves, Fitts durations, dwell, cadence typing with typo-and-correct |
-| `packages/mcp/` | MCP server (`redhand-mcp`): `BrowserSession` wiring + tool definitions (snapshot/click/type/press/scroll/select/hover/evaluate/screenshot/network/tabs) |
+| `packages/mcp/` | MCP server (`redhand-mcp`): `BrowserSession` wiring + tool definitions (25 tools: snapshot/click+variants/drag/type/press/scroll/select/hover/fill/act/upload/evaluate/screenshot/network/console/downloads+policy/navigate/tabs) |
 | `packages/cli/` | `redhand` binary: setup wizard, attach inspector, serve launcher |
 | `bridge/` | MV3 Chrome extension (`redhand-bridge`): `chrome.debugger` → WebSocket loopback relay |
-| `docs/` | architecture.md, comparison.md, security.md, build-order.md, test-plan.md |
+| `docs/` | architecture.md, benchmarks.md, comparison.md, security.md, build-order.md, test-plan.md |
 | `examples/` | Runnable agent sessions (snapshot-click, form-fill, bounty-recon) |
 
 ## Code contracts — non-negotiable

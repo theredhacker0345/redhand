@@ -45,7 +45,7 @@ The implementation sequence for redhand v1, with the traps that actually bite.
 
 ## Step 5 — MCP server (packages/mcp)
 **Files:** `src/session.ts`, `src/tools.ts`, `src/index.ts`
-**Exports:** `BrowserSession` (connect/fromClient/click/type/press/scroll/select/hover/evaluate/screenshot/network/waitSettled/tabs/attachToTab/detach), `toolDefinitions()`, `createServer()`, `main()`.
+**Exports:** `BrowserSession` (connect/fromClient/click+variants/drag/type/press/scroll/select/hover/evaluate/screenshot/network/waitSettled/tabs/attachToTab/detach/setDownloadPolicy/downloadWait/downloadRestore), `toolDefinitions()`, `createServer()`, `main()`.
 **Gotchas:**
 - SDK `registerTool` expects `inputSchema` as a **zod raw shape** (plain object of zod types, not `z.object(...)`).
 - Tool results must match the SDK's `CallToolResult["content"]` — an **array** of content blocks; a single text object fails the type check.

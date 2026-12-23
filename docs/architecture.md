@@ -9,7 +9,7 @@
                 │ MCP — stdio (v1) / streamable HTTP (phase 2)
 ┌───────────────▼────────────────────────────────────────────────┐
 │ @redhand/mcp — tool definitions + BrowserSession               │
-│   22 tools: snapshot · click · type · press · scroll · select  │
+│   25 tools: snapshot · click · type · press · scroll · select  │
 │   hover · evaluate · screenshot · wait_settled · network       │
 │   tabs · switch_tab · navigate · create_tab · extract · fill   │
 │   await · console · downloads · act · upload                   │
