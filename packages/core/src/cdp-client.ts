@@ -362,10 +362,12 @@ export class CdpClient {
   }
 
   /** Evaluate an expression in the session's page context. */
-  async evaluate(sessionId: string, expression: string, awaitPromise = false): Promise<EvaluateResult> {
+  async evaluate(sessionId: string, expression: string, awaitPromise = false, contextId?: number): Promise<EvaluateResult> {
     return this.send(
       "Runtime.evaluate",
-      { expression, returnByValue: true, awaitPromise },
+      contextId === undefined
+        ? { expression, returnByValue: true, awaitPromise }
+        : { expression, returnByValue: true, awaitPromise, contextId },
       { sessionId, schema: evaluateResultSchema },
     );
   }

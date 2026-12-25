@@ -129,7 +129,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "4.2.0" }, { instructions: AGENT_INSTRUCTIONS });
+  const server = new McpServer({ name: "redhand", version: "4.3.0" }, { instructions: AGENT_INSTRUCTIONS });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {

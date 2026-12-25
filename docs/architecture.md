@@ -9,7 +9,7 @@
                 │ MCP — stdio (v1) / streamable HTTP (phase 2)
 ┌───────────────▼────────────────────────────────────────────────┐
 │ @redhand/mcp — tool definitions + BrowserSession               │
-│   25 tools: snapshot · click · type · press · scroll · select  │
+│   26 tools: snapshot · click · type · press · scroll · select  │
 │   hover · evaluate · screenshot · wait_settled · network       │
 │   tabs · switch_tab · navigate · create_tab · extract · fill   │
 │   await · console · downloads · act · upload                   │
@@ -48,11 +48,22 @@ The executor walks the light DOM depth-first over `element.children` and, at eve
 
 1. **Shadow roots** — `attachShadow` is patched at install time (the executor ships via `Page.addScriptToEvaluateOnNewDocument`, so the patch is live before any page script). Every root the page creates is recorded, **including closed roots**, which `el.shadowRoot` can never reveal; open roots also pierce directly. Nested shadow trees recurse with a `(shadow)` marker on every indexed element.
 2. **Same-origin iframes** — `contentDocument` is accessed (same-origin only); the frame's subtree is walked with a composed coordinate offset (iframe viewport position + frame-relative rect), so `liveRect(i)` returns top-level viewport coordinates that trusted `Input.dispatch*` events hit directly — clicks, types and extracts work on frame content through ordinary index addressing. Elements get a `(frame)` marker.
-3. **Cross-origin iframes** — `contentDocument` is `null` or throws. The frame is skipped safely and counted; the snapshot's piercing footer reports `crossOriginFramesSkipped` as a typed note. Never a crash, never a silent miss.
+3. **Cross-origin iframes (in-page)** — `contentDocument` is `null` or throws. The frame is skipped safely and counted; the snapshot's piercing footer reports `crossOriginFramesSkipped` as a typed note. Never a crash, never a silent miss. The DRIVER pierces what the executor cannot: each cross-origin frame gets a Chrome isolated world (v4.3.0), the same zero-dep executor is installed inside, and the frame's elements merge into the one snapshot with composed viewport coordinates (details below).
 
 The snapshot result is `{ elements, piercing, tampered }`: elements with container markers, the piercing counters (shadow roots pierced / closed roots / same-origin frames descended / cross-origin frames skipped), and the executor's own integrity flag (no extra round trip).
 
 **Known limits, stated honestly:** closed shadow roots created inside a same-origin iframe before the executor's first walk of that frame are not recorded (the patch installs per top-level document; frames get patched lazily when first walked). Slot-projected light-DOM elements are indexed once at their projected position. 
+
+## Cross-origin frame piercing (v4.3.0)
+
+Two paths merge into one indexed snapshot:
+
+1. **OOPiF sessions** (Chromium out-of-process iframes) — the driver auto-attaches to the frame's own target via `Target.attachToTarget` and snapshots it through its own CDP session (v0.3.0 line).
+2. **In-process isolated worlds** (v4.3.0) — for cross-origin frames the browser kept in-process (and any frame an OOPiF session has not covered), the driver asks `Page.createIsolatedWorld` (world name `redhand-frame-world`, universal access to that frame's own document), installs the same zero-dep executor inside, and snapshots that world. Frame world handles refresh every snapshot and stale entries prune.
+
+The merge assigns frame elements the next free indexes, composes their rects with the frame's viewport origin (owner `<iframe>` box via `DOM.getFrameOwner` + `DOM.getBoxModel`), and keeps a merged⇄local index map per frame: act paths translate the merged index before touching the frame's executor registry (its own indexes run 1..N). Tools that cannot reach into the isolated world yet (`browser_select`, `browser_upload`) refuse with a typed VALIDATION error naming the workaround. The piercing footer reports `in-process cross-origin frame(s)` honestly.
+
+The isolated world sees only the frame's own origin — the same isolation boundary as an OOPiF session. Nothing cross-origin is reachable through it; the driver gets back exactly what the executor would have gotten in a dedicated session (element text, rects, roles).
 
 ## Attach modes
 

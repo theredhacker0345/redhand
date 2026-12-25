@@ -4,6 +4,7 @@ import {
   RedhandError,
   diffSnapshots,
   installExecutor,
+  installExecutorInContext,
   liveRect as coreLiveRect,
   focusElement as coreFocusElement,
   scrollIntoView as coreScrollIntoView,
@@ -74,6 +75,23 @@ export interface DownloadEntry {
   filePath?: string;
 }
 
+/** Options for browser_print_pdf — mirrors the print dialog's useful half. */
+export interface PrintPdfOptions {
+  /** Output file name (sanitized; .pdf appended when missing). */
+  filename?: string;
+  /** ABSOLUTE destination folder — defaults to the silent download folder
+   *  when the download policy is active, else ~/Downloads/redhand. */
+  folder?: string;
+  /** Landscape orientation. */
+  landscape?: boolean;
+  /** Paper format: A4, Letter, Legal, Tabloid, Ledger, A0-A6. */
+  format?: string;
+  /** Scale of the webpage rendering, 0.1-2. */
+  scale?: number;
+  /** Print background graphics (default true). */
+  printBackground?: boolean;
+}
+
 /** Click variants beyond the plain left single click. */
 export interface ClickVariants {
   /** Mouse button — right opens context menus, middle opens background tabs. */
@@ -125,6 +143,28 @@ const downloadProgressSchema = z.object({
   totalBytes: z.number().optional(),
   filePath: z.string().optional(),
 });
+const printDataSchema = z.object({ data: z.string() });
+
+interface FrameTreeNodeJson {
+  frame: { id: string; url: string };
+  childFrames?: FrameTreeNodeJson[];
+}
+const frameTreeNodeSchema: z.ZodType<FrameTreeNodeJson> = z.lazy(() =>
+  z.object({
+    frame: z.object({ id: z.string(), url: z.string() }),
+    childFrames: z.array(frameTreeNodeSchema).optional(),
+  }),
+);
+const frameTreeSchema = z.object({ frameTree: frameTreeNodeSchema });
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+
 const boxModelSchema = z.object({
   model: z.object({
     border: z.tuple([
@@ -267,6 +307,15 @@ const TOAST_PULSE_STYLE = "width:8px;height:8px;border-radius:50%;background:#FF
 const MAX_NETWORK_BUFFER = 1000;
 const MAX_CONSOLE_BUFFER = 1000;
 const MAX_DOWNLOAD_BUFFER = 200;
+const PDF_TIMEOUT_MS = 60_000;
+
+/* PDF file names are page-derived and agent-supplied — strip anything that
+   could escape the destination folder or surprise a shell. */
+function sanitizePdfName(name: string): string {
+  const cleaned = name.replace(/[^a-zA-Z0-9._ -]/g, "-").replace(/\s+/g, " ").trim().slice(0, 80);
+  const base = cleaned.length > 0 ? cleaned : "page";
+  return base.toLowerCase().endsWith(".pdf") ? base : `${base}.pdf`;
+}
 
 /** Graded drag path — Chrome's drag controller engages a drag only on
  *  movement it can track (a single jump does not start one; verified on
@@ -302,8 +351,11 @@ export interface BrowserSessionOptions {
 
 /** One pierced cross-origin frame: its own CDP session + where it sits. */
 interface FrameInfo {
-  /** Child session id (frame document realm). */
+  /** Child session id (frame document realm). For in-process cross-origin
+   *  frames this is the TOP session and contextId selects the world. */
   sessionId: string;
+  /** Isolated-world execution context for in-process cross-origin frames. */
+  contextId?: number;
   /** Frame id, from the frame session's own Page.getFrameTree root. */
   frameId: string | null;
   /** Owner <iframe> element's backend node id in the PARENT document. */
@@ -313,8 +365,27 @@ interface FrameInfo {
   /** Viewport offset of the frame origin in the TOP page's coordinates. */
   ox: number;
   oy: number;
+  /** Owning frame's id when this frame nests inside another in-process
+   *  cross-origin frame (null when the owner is the top document). */
+  parentFrameId: string | null;
+  /** True once the frame's own owner box resolved (composition anchor). */
+  anchored: boolean;
   /** Merged-index ← frame-local-index mapping from the latest snapshot. */
   localToMerged: Map<number, number>;
+  /** Frame-local ← merged-index mapping from the latest snapshot (act paths
+   *  must translate merged indexes before touching the frame's executor,
+   *  whose registry is keyed by the frame's own local indexes). */
+  mergedToLocal: Map<number, number>;
+}
+
+/** Where an indexed element lives: its session (top session for in-process
+ *  cross-origin frame elements), its frame offset, and — for in-process
+ *  cross-origin frames — the isolated world to evaluate in. */
+interface FrameRoute {
+  sessionId: string;
+  ox: number;
+  oy: number;
+  contextId?: number;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -322,8 +393,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** Live tag of an indexed element ("" when absent). */
-async function session_tagOf(cdp: CdpClient, sessionId: string, index: number): Promise<string | null> {
-  const raw = await cdp.evaluate(sessionId, `__redhand.tagOf(${index})`);
+async function session_tagOf(cdp: CdpClient, sessionId: string, index: number, contextId?: number): Promise<string | null> {
+  const raw = await cdp.evaluate(sessionId, `__redhand.tagOf(${index})`, false, contextId);
   const value = (raw.result.value as string | undefined) ?? null;
   return value;
 }
@@ -342,6 +413,9 @@ interface TabOp {
   cursor: Point | null;
   /** Pierced cross-origin frames (OOPiF), keyed by child session id. */
   frames: Map<string, FrameInfo>;
+  /** Same-site cross-origin frames (in-process, no OOPIF target), keyed by
+   *  frame id — pierced via isolated worlds on the top session. */
+  localFrames: Map<string, FrameInfo>;
   /** Per-snapshot routing: merged element index → frame info (absent = top). */
   frameIndexes: Map<number, FrameInfo>;
   /** Whether Target.setAutoAttach piercing was accepted by the transport. */
@@ -518,6 +592,7 @@ export class BrowserSession {
       lastSnapshot: [],
       cursor: null,
       frames: new Map(),
+      localFrames: new Map(),
       frameIndexes: new Map(),
       oopifAvailable: false,
     };
@@ -649,7 +724,10 @@ export class BrowserSession {
       parentSessionId,
       ox: 0,
       oy: 0,
+      parentFrameId: null,
+      anchored: false,
       localToMerged: new Map<number, number>(),
+      mergedToLocal: new Map<number, number>(),
     };
     op.frames.set(childSessionId, frame);
     try {
@@ -900,6 +978,7 @@ export class BrowserSession {
       throw new RedhandError("TAMPERING", "Page locked or replaced the redhand executor API — snapshot cannot be trusted");
     }
     const piercing = { ...envelope.piercing };
+    await this.ensureInProcessFrameWorlds(op);
     const merged = await this.mergeFrameSnapshots(op, elements, piercing);
     const diff = diffSnapshots(op.lastSnapshot, merged);
     op.lastSnapshot = merged;
@@ -914,14 +993,83 @@ export class BrowserSession {
    * frame-local rects get the frame's viewport offset, indexes continue
    * after the top document's, and the index→frame routing map is rebuilt.
    */
+  /**
+   * Same-site cross-origin frames stay IN-PROCESS (site isolation keys on
+   * site, not origin) — no OOPIF target exists for them, so their documents
+   * are unreachable from the page's own executor walk. Pierce each one from
+   * the top session: an isolated world per frame, the executor installed
+   * into it, registered for the snapshot merge. Contexts are refreshed on
+   * every snapshot (navigations replace the frame's document and world).
+   */
+  private async ensureInProcessFrameWorlds(op: TabOp): Promise<void> {
+    let tree: FrameTreeNodeJson;
+    try {
+      tree = (await this.cdp.send("Page.getFrameTree", {}, { sessionId: op.sessionId, schema: frameTreeSchema })).frameTree;
+    } catch {
+      return;
+    }
+    const frames: Array<{ entry: FrameTreeNodeJson; parentFrameId: string | null }> = [];
+    const collect = (node: FrameTreeNodeJson, isRoot: boolean): void => {
+      for (const child of node.childFrames ?? []) {
+        collect(child, false);
+        /* a frame owned by the ROOT document composes against nothing;
+           deeper frames compose against their owning in-process frame */
+        frames.push({ entry: child, parentFrameId: isRoot ? null : node.frame.id });
+      }
+    };
+    collect(tree, true);
+    const live = new Set<string>();
+    const oopifFrameIds = new Set([...op.frames.values()].map((f) => f.frameId).filter((id) => id !== null));
+    const topOrigin = originOf(tree.frame.url);
+    for (const { entry, parentFrameId } of frames) {
+      live.add(entry.frame.id);
+      const existing = op.localFrames.get(entry.frame.id);
+      if (oopifFrameIds.has(entry.frame.id)) { op.localFrames.delete(entry.frame.id); continue; }
+      if (originOf(entry.frame.url) === topOrigin) { op.localFrames.delete(entry.frame.id); continue; }
+      try {
+        const world = await this.cdp.send(
+          "Page.createIsolatedWorld",
+          { frameId: entry.frame.id, worldName: "redhand-frame-world", grantUniveralAccess: true },
+          { sessionId: op.sessionId, schema: z.object({ executionContextId: z.number() }) },
+        );
+        await installExecutorInContext(this.cdp, op.sessionId, world.executionContextId);
+        if (existing !== undefined) {
+          existing.contextId = world.executionContextId;
+        } else {
+          op.localFrames.set(entry.frame.id, {
+            sessionId: op.sessionId,
+            frameId: entry.frame.id,
+            contextId: world.executionContextId,
+            ownerBackendId: null,
+            parentSessionId: op.sessionId,
+            ox: 0,
+            oy: 0,
+            parentFrameId,
+            anchored: false,
+            localToMerged: new Map(),
+            mergedToLocal: new Map(),
+          });
+        }
+      } catch {
+        /* Frame gone or unreachable this snapshot — skip honestly. */
+        op.localFrames.delete(entry.frame.id);
+      }
+    }
+    for (const id of [...op.localFrames.keys()]) {
+      if (!live.has(id)) { op.localFrames.delete(id); }
+    }
+  }
+
   private async mergeFrameSnapshots(
     op: TabOp,
     top: RedhandElement[],
     piercing: PiercingReport,
   ): Promise<RedhandElement[]> {
     op.frameIndexes.clear();
-    if (op.frames.size === 0 || !op.oopifAvailable) return top;
-    const ordered = await this.resolveFrameOffsets(op);
+    const oopifOrdered =
+      op.frames.size > 0 && op.oopifAvailable ? await this.resolveFrameOffsets([...op.frames.values()], op.frames, op.sessionId) : [];
+    const localOrdered = op.localFrames.size > 0 ? await this.resolveFrameOffsets([...op.localFrames.values()], op.frames, op.sessionId) : [];
+    const ordered = [...oopifOrdered, ...localOrdered];
     if (ordered.length === 0) {
       return top;
     }
@@ -931,7 +1079,7 @@ export class BrowserSession {
       frame.localToMerged.clear();
       let envelope: SnapshotEnvelope;
       try {
-        envelope = await coreSnapshot(this.cdp, frame.sessionId);
+        envelope = await coreSnapshot(this.cdp, frame.sessionId, frame.contextId);
       } catch {
         continue;
       }
@@ -944,13 +1092,17 @@ export class BrowserSession {
           inFrame: true,
         };
         frame.localToMerged.set(el.index, nextIndex);
+        frame.mergedToLocal.set(nextIndex, el.index);
         op.frameIndexes.set(nextIndex, frame);
         merged.push(shifted);
         nextIndex += 1;
       }
     }
-    if (op.frameIndexes.size > 0) {
-      piercing.crossOriginFramesPierced = ordered.length;
+    if (oopifOrdered.length > 0) {
+      piercing.crossOriginFramesPierced = oopifOrdered.length;
+    }
+    if (localOrdered.length > 0) {
+      piercing.inProcessCrossOriginFrames = localOrdered.length;
     }
     return merged;
   }
@@ -961,37 +1113,51 @@ export class BrowserSession {
    * DOM.getFrameOwner + DOM.getBoxModel give the owner <iframe>'s box.
    * Frames that cannot be anchored (owner lookup failed) are skipped.
    */
-  private async resolveFrameOffsets(op: TabOp): Promise<FrameInfo[]> {
+  private async resolveFrameOffsets(frames: FrameInfo[], oopifBySession: Map<string, FrameInfo>, topSessionId: string): Promise<FrameInfo[]> {
     const ordered: FrameInfo[] = [];
-    for (const frame of [...op.frames.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId))) {
+    for (const frame of [...frames].sort((a, b) => a.sessionId.localeCompare(b.sessionId) || (a.contextId ?? 0) - (b.contextId ?? 0))) {
       const info = await this.resolveFrameOrigin(frame);
       if (info !== null) {
         frame.ox = info.ox;
         frame.oy = info.oy;
+        frame.anchored = true;
         ordered.push(frame);
       }
     }
     /* A frame nested inside another frame gets its origin in PARENT-frame
        coordinates — compose transitively so every frame's offset is in TOP
        page coordinates (depth is small; a couple of passes settles it). */
+    const localByFrameId = new Map(
+      ordered.filter((f) => f.frameId !== null).map((f) => [f.frameId as string, f]),
+    );
     for (let pass = 0; pass < 4; pass++) {
       let changed = false;
       for (const frame of ordered) {
-        if (frame.parentSessionId === op.sessionId) continue;
-        const parent = op.frames.get(frame.parentSessionId);
+        /* In-process frames: compose against their owning in-process frame. */
+        if (frame.parentFrameId !== null) {
+          const localParent = localByFrameId.get(frame.parentFrameId);
+          if (localParent === undefined || !localParent.anchored) continue;
+          frame.ox += localParent.ox;
+          frame.oy += localParent.oy;
+          frame.parentFrameId = null;
+          changed = true;
+          continue;
+        }
+        if (frame.parentSessionId === topSessionId) continue;
+        const parent = oopifBySession.get(frame.parentSessionId);
         if (parent === undefined) continue;
         const composed = parent.ox !== 0 || parent.oy !== 0;
         if (composed) {
           frame.ox += parent.ox;
           frame.oy += parent.oy;
-          frame.parentSessionId = op.sessionId;
+          frame.parentSessionId = topSessionId;
           changed = true;
         }
       }
       if (!changed) break;
     }
     /* A frame whose parent frame could not be anchored is itself unanchored. */
-    return ordered.filter((f) => f.parentSessionId === op.sessionId);
+    return ordered.filter((f) => f.parentSessionId === topSessionId);
   }
 
   /** Resolve one frame's frameId + owner box origin; null when unreachable. */
@@ -1029,12 +1195,32 @@ export class BrowserSession {
   }
 
   /** Routing for an indexed element: frame session + offset, or the top. */
-  private routeFor(op: TabOp, index: number): { sessionId: string; ox: number; oy: number } {
+  /** Typed refusal for operations that cannot yet reach in-process
+   *  cross-origin frame elements. Snapshot, click and type cross the frame
+   *  boundary; these do not (yet) — say so instead of misfiring. */
+  private assertNotFrameWorld(route: FrameRoute, what: string): void {
+    if (route.contextId !== undefined) {
+      throw new RedhandError(
+        "VALIDATION",
+        `${what} cannot reach cross-origin frame elements yet — snapshot, browser_click, browser_type and browser_press do; act on the element with those, or report the limitation`,
+      );
+    }
+  }
+
+  private routeFor(op: TabOp, index: number): FrameRoute {
     const frame = op.frameIndexes.get(index);
     if (frame !== undefined) {
-      return { sessionId: frame.sessionId, ox: frame.ox, oy: frame.oy };
+      return { sessionId: frame.sessionId, ox: frame.ox, oy: frame.oy, contextId: frame.contextId };
     }
     return { sessionId: op.sessionId, ox: 0, oy: 0 };
+  }
+
+  /** Translate a merged snapshot index to the frame-local index the frame's
+   *  executor registry is keyed by; top-level elements pass through. */
+  private frameLocalIndex(op: TabOp, i: number): number {
+    const frame = op.frameIndexes.get(i);
+    if (frame === undefined) return i;
+    return frame.mergedToLocal.get(i) ?? i;
   }
 
   private async dispatchMousePath(
@@ -1107,15 +1293,15 @@ export class BrowserSession {
   private async locateElement(
     op: TabOp,
     i: number,
-  ): Promise<{ center: Point; route: { sessionId: string; ox: number; oy: number } }> {
+  ): Promise<{ center: Point; route: FrameRoute }> {
     const route = this.routeFor(op, i);
     await this.scrollToElement(op, route, i);
-    const rect = await coreLiveRect(this.cdp, route.sessionId, i);
+    const rect = await coreLiveRect(this.cdp, route.sessionId, this.frameLocalIndex(op, i), route.contextId);
     if (rect === null) {
       throw new RedhandError("NOT_ATTACHED", `Element index ${i} no longer exists — take a new snapshot`);
     }
     const snapEl = op.lastSnapshot.find((e) => e.index === i);
-    const liveTag = (await session_tagOf(this.cdp, route.sessionId, i)) ?? "";
+    const liveTag = (await session_tagOf(this.cdp, route.sessionId, this.frameLocalIndex(op, i), route.contextId)) ?? "";
     if (snapEl && liveTag && liveTag !== snapEl.tag) {
       throw new RedhandError(
         "TAMPERING",
@@ -1149,8 +1335,8 @@ export class BrowserSession {
    * parent viewport (the frame realm cannot reach window.frameElement
    * across origins).
    */
-  private async scrollToElement(op: TabOp, route: { sessionId: string; ox: number; oy: number }, i: number): Promise<void> {
-    await coreScrollIntoView(this.cdp, route.sessionId, i);
+  private async scrollToElement(op: TabOp, route: FrameRoute, i: number): Promise<void> {
+    await coreScrollIntoView(this.cdp, route.sessionId, this.frameLocalIndex(op, i), route.contextId);
     const frame = op.frameIndexes.get(i);
     if (frame === undefined || frame.ownerBackendId === null) return;
     await this.cdp
@@ -1189,7 +1375,7 @@ export class BrowserSession {
         );
       }
       const route = this.routeFor(op, index);
-      const dom = await coreDomClick(this.cdp, route.sessionId, index);
+      const dom = await coreDomClick(this.cdp, route.sessionId, this.frameLocalIndex(op, index), route.contextId);
       if (!dom.ok) {
         throw new RedhandError("PROTOCOL_ERROR", `DOM-level fallback click failed: ${dom.error ?? "unknown"}`, dom);
       }
@@ -1275,7 +1461,8 @@ export class BrowserSession {
   async type(index: number, text: string, mode: HumanizeMode = "natural", tab?: string): Promise<{ chars: number }> {
     const op = await this.opFor(tab);
     await this.moveTo(op, index, mode);
-    await coreFocusElement(this.cdp, this.routeFor(op, index).sessionId, index);
+    const route = this.routeFor(op, index);
+    await coreFocusElement(this.cdp, route.sessionId, this.frameLocalIndex(op, index), route.contextId);
     if (mode === "ghost") {
       const steps = cadence(text, { typoProbability: 0.08, rng: this.rng, delayScale: this.persona.delayScale });
       for (const step of steps) {
@@ -1349,7 +1536,9 @@ export class BrowserSession {
   /** Select an option on an indexed <select>. */
   async select(index: number, value: string, tab?: string): Promise<boolean> {
     const op = await this.opFor(tab);
-    return coreSelectOption(this.cdp, this.routeFor(op, index).sessionId, index, value);
+    const route = this.routeFor(op, index);
+    this.assertNotFrameWorld(route, "browser_select");
+    return coreSelectOption(this.cdp, route.sessionId, this.frameLocalIndex(op, index), value);
   }
 
   /**
@@ -1488,6 +1677,7 @@ export class BrowserSession {
   async upload(index: number, paths: string[], tab?: string): Promise<{ files: number; via: string }> {
     const op = await this.opFor(tab);
     const route = this.routeFor(op, index);
+    this.assertNotFrameWorld(route, "browser_upload");
     for (const p of paths) {
       let stat: fs.Stats | null = null;
       try {
@@ -1499,12 +1689,12 @@ export class BrowserSession {
         throw new RedhandError("VALIDATION", `not a regular file: ${p}`, { index });
       }
     }
-    const marked = await coreMarkUpload(this.cdp, route.sessionId, index);
+    const marked = await coreMarkUpload(this.cdp, route.sessionId, this.frameLocalIndex(op, index));
     if (!marked.ok || marked.isFile !== true) {
       throw new RedhandError("VALIDATION", marked.error ?? `index ${index} is not a file input`, { index });
     }
     const doc = await this.cdp.send("DOM.getDocument", {}, { sessionId: route.sessionId, schema: z.object({ root: z.object({ nodeId: z.number() }) }) });
-    const selector = `[data-redhand-id="${index}"]`;
+    const selector = `[data-redhand-id="${this.frameLocalIndex(op, index)}"]`;
     const node = await this.cdp.send(
       "DOM.querySelector",
       { nodeId: doc.root.nodeId, selector },
@@ -1576,7 +1766,7 @@ export class BrowserSession {
     let clip: Rect | null = null;
     if (opts.clipElementIndex !== undefined) {
       const route = this.routeFor(op, opts.clipElementIndex);
-      clip = await coreLiveRect(this.cdp, route.sessionId, opts.clipElementIndex);
+      clip = await coreLiveRect(this.cdp, route.sessionId, this.frameLocalIndex(op, opts.clipElementIndex), route.contextId);
       if (clip !== null && (route.ox !== 0 || route.oy !== 0)) {
         clip = { x: clip.x + route.ox, y: clip.y + route.oy, width: clip.width, height: clip.height };
       }
@@ -1700,6 +1890,49 @@ export class BrowserSession {
         note: `policy saved but not applied — the browser-level channel is unavailable right now (${err instanceof Error ? err.message : String(err)}); it retries on the next attach and on detach.${stale} Over the bridge extension browser-level calls never work — attach with REDHAND_MODE=cdp`,
       };
     }
+  }
+
+  /** Export the attached tab to a PDF — pure CDP (Page.printToPDF), so the
+   *  "Save as PDF" print flow works with no OS dialog anywhere, in every
+   *  attach mode. Returns the absolute path for the download→upload loop. */
+  async printPdf(options: PrintPdfOptions = {}, tab?: string): Promise<{ path: string; bytes: number }> {
+    const op = await this.opFor(tab);
+    const folder = this.resolvePdfFolder(options.folder);
+    const name = sanitizePdfName(options.filename ?? `${op.title || "page"}.pdf`);
+    const params: Record<string, unknown> = {
+      landscape: options.landscape ?? false,
+      printBackground: options.printBackground ?? true,
+    };
+    if (options.format !== undefined) { params.format = options.format; }
+    if (options.scale !== undefined) { params.scale = options.scale; }
+    const raw = await this.cdp.send("Page.printToPDF", params, {
+      sessionId: op.sessionId,
+      timeoutMs: PDF_TIMEOUT_MS,
+    });
+    const data = printDataSchema.parse(raw).data;
+    const filePath = path.join(folder, name);
+    fs.writeFileSync(filePath, Buffer.from(data, "base64"));
+    await this.announceOn(op, "watching");
+    void this.broadcastToast(`exporting PDF "${name}"`, `in: ${op.title}`).catch(() => undefined);
+    return { path: filePath, bytes: fs.statSync(filePath).size };
+  }
+
+  /** Destination folder for PDF exports (absolute, created if missing). */
+  private resolvePdfFolder(folder?: string): string {
+    const dir =
+      folder ??
+      (this.downloadPolicy === "silent" && this.downloadDir !== null
+        ? this.downloadDir
+        : path.join(os.homedir(), "Downloads", "redhand"));
+    if (!path.isAbsolute(dir)) {
+      throw new RedhandError("VALIDATION", `PDF folder must be an absolute path — got "${dir}"`);
+    }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch (err) {
+      throw new RedhandError("VALIDATION", `cannot create PDF folder "${dir}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return dir;
   }
 
   /** Best-effort restore of the user's download behavior — used by detach

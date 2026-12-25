@@ -29,6 +29,14 @@ The silent download policy is **browser-wide and user-visible by design**: while
 `redhand setup`'s desktop shortcut starts the browser with `--remote-debugging-port`. The Chrome DevTools Protocol has **no authentication** — while that browser runs, any process on your machine can attach, read the DOM of every tab, capture screenshots and drive input. That is the price of the launcher mode; the bridge extension (HMAC-gated loopback relay) exists to avoid it. If your threat model includes untrusted local software, use the bridge and close the launcher browser when done.
 - **No stealth marketing.** The honest claim: your own automation on your own accounts and authorized targets won't behave like a bot. Defeating the hardest anti-bot stacks is not a design goal and not a promise.
 
+## Cross-origin frame worlds (v4.3.0)
+
+In-process cross-origin frames are pierced through Chrome **isolated worlds** (`Page.createIsolatedWorld`, world name `redhand-frame-world`). The boundary properties that matter:
+- **Origin isolation holds.** An isolated world shares the frame's DOM but nothing with any other origin — it sees the frame's own document and nothing else. This is the same boundary an out-of-process frame session sits behind.
+- **Universal access stays inside the frame.** `grantUniveralAccess` grants the world access to the frame's own origin; it does not bridge origins. No cross-origin storage, DOM or credential surface becomes reachable.
+- **What crosses to the agent:** element text, placeholder, rect, role — the same fields the executor already returns for same-origin frames and OOPiF sessions. Typed as an honest feature: an agent operating a page sees the page.
+- **Executor in the world, not the page.** The executor installs in the isolated world, invisible to page scripts (worlds are DOM-visible, JS-isolated — the page cannot detect or tamper with it, and vice versa: tampering checks stay per-world).
+
 ## Dependency hygiene
 
 - Runtime deps: `ws`, `zod`, `@modelcontextprotocol/sdk`, `devtools-protocol` — nothing else without an explicit decision record.

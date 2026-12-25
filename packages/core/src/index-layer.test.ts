@@ -42,7 +42,7 @@ describe("diffSnapshots", () => {
 describe("renderSnapshot", () => {
   it("renders one line per element with index, tag, text and rect", () => {
     const line = renderSnapshot([element(1, { text: "Sign in", role: "button" })]);
-    expect(line).toBe('1 <button [button]> "Sign in" rect=(10,20,100,30)');
+    expect(line).toBe('1 <button [role=button]> "Sign in" rect=(10,20,100,30)');
   });
 
   it("falls back to ariaLabel then placeholder for text", () => {

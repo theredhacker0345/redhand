@@ -710,3 +710,37 @@ describe("executor checkAwait (browser_await)", () => {
     expect(res["selectorCount"]).toBe(1);
   });
 });
+
+describe("implicit ARIA roles (annotation only)", () => {
+  it("annotates native controls with their implicit roles", () => {
+    setupWindow(`
+      <input type="checkbox" data-x="10" data-y="20" data-w="20" data-h="20">
+      <button data-x="10" data-y="60" data-w="60" data-h="24">Save</button>
+      <a href="/next" data-x="10" data-y="100" data-w="40" data-h="20">next page</a>
+      <select data-x="10" data-y="140" data-w="60" data-h="24"><option value="a">a</option></select>
+      <select multiple data-x="10" data-y="180" data-w="60" data-h="40"><option value="a">a</option></select>
+      <textarea data-x="10" data-y="240" data-w="80" data-h="40"></textarea>
+      <input type="number" data-x="10" data-y="300" data-w="40" data-h="24">
+      <input type="range" data-x="10" data-y="340" data-w="80" data-h="24">
+    `);
+    const elements = api().snapshot().elements;
+    const roles = elements.map((e) => (e.role as string | undefined) ?? "");
+    expect(roles).toEqual(["checkbox", "button", "link", "combobox", "listbox", "textbox", "spinbutton", "slider"]);
+  });
+
+  it("explicit role attributes always win over inference", () => {
+    setupWindow(`<div role="switch" data-x="10" data-y="20" data-w="60" data-h="24" style="cursor:pointer">toggle</div>`);
+    const elements = api().snapshot().elements;
+    expect(elements[0]?.role).toBe("switch");
+  });
+
+  it("leaves unmapped elements without a role and never changes the indexed set", () => {
+    setupWindow(`
+      <h2 data-x="10" data-y="20" data-w="100" data-h="24">a heading</h2>
+      <input type="file" data-x="10" data-y="60" data-w="120" data-h="24">
+    `);
+    const elements = api().snapshot().elements;
+    const roles = elements.map((e) => (e.role as string | undefined) ?? "");
+    expect(roles).toEqual([""]);
+  });
+});

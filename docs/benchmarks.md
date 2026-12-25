@@ -65,6 +65,7 @@ redhand runs in [OperatorBench](https://github.com/theredhacker0345/operatorbenc
 |---|---|---|
 | redhand 4.0.4 (v0.2.0 harness) | **17/18** | the two gaps it found (headless tab switching, in-frame click offsets) were fixed in that release |
 | redhand 4.2.0 (v0.4.0 harness, `4-2-0-pointer-local`) | **16/18** | zero regressions from 4.2.0's features — every passing task matched the prior record's turn counts. t01 fails on the CURRENT harness for any redhand version (the harness now requires implicit ARIA roles redhand does not emit; 4.0.4 A/B'd identical). t09 (cross-origin iframe) is a real gap: same-site cross-origin frames stay in-process, so redhand's OOPIF-only piercing never engages — a candidate for in-process frame support. |
+| redhand 4.3.0 (v0.4.0 harness, `redhand-430`, cdp-attach local) | **18/18** | first perfect run. t01 (implicit roles) and t09 (in-process cross-origin iframe payment) both fixed this release — 4.3.0's in-process frame piercing reaches the same-site cross-origin frame 4.2.0's OOPIF-only path could not, and implicit ARIA role annotations satisfy the harness's role lookup. Turn counts in line with the record (291 turns, 403 s wall). |
 
 Raw scorecards live in the OperatorBench repo under `results/`.
 - The e2e fixture numbers come from a headless browser on a development machine under test load — treat p95 as an upper bound for a quiet machine, and p50 as the representative number.

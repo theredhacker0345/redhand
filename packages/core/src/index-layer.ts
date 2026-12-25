@@ -43,6 +43,16 @@ export async function installExecutor(cdp: CdpClient, sessionId: string): Promis
   await cdp.send("Runtime.evaluate", { expression: EXECUTOR_SOURCE, returnByValue: true }, { sessionId });
 }
 
+/** Install the executor into an ISOLATED WORLD of a session's document —
+ *  the in-process cross-origin frame path (same session, separate context). */
+export async function installExecutorInContext(cdp: CdpClient, sessionId: string, contextId: number): Promise<void> {
+  await cdp.send(
+    "Runtime.evaluate",
+    { expression: EXECUTOR_SOURCE, returnByValue: true, contextId },
+    { sessionId },
+  );
+}
+
 function unwrapEvaluate(raw: EvaluateResult, what: string): unknown {
   if (raw.exceptionDetails) {
     const desc = raw.exceptionDetails.exception?.description ?? raw.exceptionDetails.text;
@@ -57,8 +67,8 @@ function unwrapEvaluate(raw: EvaluateResult, what: string): unknown {
  * iframes), overlap pruning and viewport filtering; results are zod-validated
  * here before reaching callers.
  */
-export async function snapshot(cdp: CdpClient, sessionId: string): Promise<SnapshotEnvelope> {
-  const raw = await cdp.evaluate(sessionId, "window.__redhand.snapshot()");
+export async function snapshot(cdp: CdpClient, sessionId: string, contextId?: number): Promise<SnapshotEnvelope> {
+  const raw = await cdp.evaluate(sessionId, "window.__redhand.snapshot()", false, contextId);
   const value = unwrapEvaluate(raw, "snapshot");
   const parsed = snapshotEnvelopeSchema.safeParse(value);
   if (!parsed.success) {
@@ -68,8 +78,8 @@ export async function snapshot(cdp: CdpClient, sessionId: string): Promise<Snaps
 }
 
 /** Recompute the live rect of an indexed element (element may be null). */
-export async function liveRect(cdp: CdpClient, sessionId: string, index: number): Promise<Rect | null> {
-  const raw = await cdp.evaluate(sessionId, `window.__redhand.liveRect(${index})`);
+export async function liveRect(cdp: CdpClient, sessionId: string, index: number, contextId?: number): Promise<Rect | null> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.liveRect(${index})`, false, contextId);
   const parsed = liveRectSchema.safeParse(unwrapEvaluate(raw, "liveRect"));
   if (!parsed.success) {
     throw new RedhandError("VALIDATION", "Executor liveRect failed validation", parsed.error.issues);
@@ -78,8 +88,8 @@ export async function liveRect(cdp: CdpClient, sessionId: string, index: number)
 }
 
 /** Focus an indexed element; returns whether it actually took focus. */
-export async function focusElement(cdp: CdpClient, sessionId: string, index: number): Promise<boolean> {
-  const raw = await cdp.evaluate(sessionId, `window.__redhand.focus(${index})`);
+export async function focusElement(cdp: CdpClient, sessionId: string, index: number, contextId?: number): Promise<boolean> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.focus(${index})`, false, contextId);
   const parsed = boolResultSchema.safeParse(unwrapEvaluate(raw, "focus"));
   if (!parsed.success) {
     throw new RedhandError("VALIDATION", "Executor focus failed validation", parsed.error.issues);
@@ -88,8 +98,8 @@ export async function focusElement(cdp: CdpClient, sessionId: string, index: num
 }
 
 /** Scroll an indexed element into the center of the viewport. */
-export async function scrollIntoView(cdp: CdpClient, sessionId: string, index: number): Promise<void> {
-  const raw = await cdp.evaluate(sessionId, `window.__redhand.scrollIntoView(${index})`);
+export async function scrollIntoView(cdp: CdpClient, sessionId: string, index: number, contextId?: number): Promise<void> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.scrollIntoView(${index})`, false, contextId);
   z.object({ done: z.boolean() }).parse(unwrapEvaluate(raw, "scrollIntoView"));
 }
 
@@ -142,8 +152,8 @@ export async function checkAwait(cdp: CdpClient, sessionId: string, spec: { text
 }
 
 /** DOM-level click fallback for occluded/background tabs (isTrusted=false). */
-export async function domClick(cdp: CdpClient, sessionId: string, index: number): Promise<DomClickResult> {
-  const raw = await cdp.evaluate(sessionId, `window.__redhand.domClick(${index})`);
+export async function domClick(cdp: CdpClient, sessionId: string, index: number, contextId?: number): Promise<DomClickResult> {
+  const raw = await cdp.evaluate(sessionId, `window.__redhand.domClick(${index})`, false, contextId);
   const parsed = domClickResultSchema.safeParse(unwrapEvaluate(raw, "domClick"));
   if (!parsed.success) {
     throw new RedhandError("VALIDATION", "Executor domClick failed validation", parsed.error.issues);
@@ -246,7 +256,7 @@ function rectEquals(a: Rect, b: Rect): boolean {
 export function renderSnapshot(elements: RedhandElement[]): string {
   const lines = elements.map((el) => {
     const rectPart = `rect=(${Math.round(el.rect.x)},${Math.round(el.rect.y)},${Math.round(el.rect.width)},${Math.round(el.rect.height)})`;
-    const rolePart = el.role ? ` [${el.role}]` : "";
+    const rolePart = el.role ? ` [role=${el.role}]` : "";
     const textPart = el.text ? ` "${el.text}"` : el.ariaLabel ? ` "${el.ariaLabel}"` : el.placeholder ? ` (placeholder: ${el.placeholder})` : "";
     const disabledPart = el.disabled === true ? " [disabled]" : "";
     const containerPart = el.inShadow && el.inFrame ? " (shadow+frame)" : el.inShadow ? " (shadow)" : el.inFrame ? " (frame)" : "";

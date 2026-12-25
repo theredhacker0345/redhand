@@ -42,6 +42,7 @@ export {
 } from "./schema.js";
 export {
   installExecutor,
+  installExecutorInContext,
   snapshot,
   liveRect,
   focusElement,

@@ -640,6 +640,35 @@ describe("browser_console + browser_downloads buffers (fixture-driven)", () => {
     expect(retry.applied).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  it("printPdf writes the returned base64 to the destination file", async () => {
+    const { session, socket } = makeBufferSession();
+    socket.routes.set("Page.printToPDF", (params) => {
+      const p = params as { landscape?: boolean; format?: string };
+      expect(p.landscape).toBe(true);
+      expect(p.format).toBe("A4");
+      return { data: Buffer.from("%PDF-1.4 redhand print fixture").toString("base64") };
+    });
+    await session.attachToTab("tab-1");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rh-pdf-test-"));
+    const result = await session.printPdf({ filename: "receipt.pdf", folder: dir, landscape: true, format: "A4" });
+    expect(result.path).toBe(path.join(dir, "receipt.pdf"));
+    const content = fs.readFileSync(result.path, "utf8");
+    expect(content.startsWith("%PDF-1.4")).toBe(true);
+    expect(result.bytes).toBeGreaterThan(0);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("printPdf sanitizes page-derived file names and rejects relative folders", async () => {
+    const { session, socket } = makeBufferSession();
+    socket.routes.set("Page.printToPDF", () => ({ data: Buffer.from("%PDF-x").toString("base64") }));
+    await session.attachToTab("tab-1");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rh-pdf-test-"));
+    const result = await session.printPdf({ filename: 'my "receipt" <v2>?', folder: dir });
+    expect(path.basename(result.path)).toBe("my -receipt- -v2--.pdf");
+    await expect(session.printPdf({ folder: "relative/dir" })).rejects.toMatchObject({ code: "VALIDATION" });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("reports the download channel unavailable when setDownloadBehavior is rejected", async () => {
     const { session } = makeBufferSession(true);
     await session.attachToTab("tab-1");
@@ -1040,5 +1069,219 @@ describe("click variants + drag (fixture-driven)", () => {
     expect(moves.at(-1)).toMatchObject({ x: 300, y: 200, buttons: 1 });
     const released = mouseFrames(socket).find((f) => f.type === "mouseReleased");
     expect(released).toMatchObject({ x: 300, y: 200 });
+  });
+});
+
+describe("in-process cross-origin frame piercing (fixture-driven)", () => {
+  function makeFrameSession(): { session: BrowserSession; socket: RoutingSocket } {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [
+        { targetId: "tab-1", type: "page", title: "Parent", url: "https://top.local", attached: false },
+      ],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.navigate", () => ({}));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Page.getFrameTree", () => ({
+      frameTree: {
+        frame: { id: "f-root", url: "https://top.local/" },
+        childFrames: [{ frame: { id: "f-child", url: "https://pay.local/frame" } }],
+      },
+    }));
+    socket.routes.set("Page.createIsolatedWorld", () => ({ executionContextId: 77 }));
+    socket.routes.set("DOM.getFrameOwner", () => ({ backendNodeId: 5 }));
+    socket.routes.set("DOM.getBoxModel", () => ({
+      model: { border: [100, 50, 130, 50, 130, 70, 100, 70] },
+    }));
+    socket.routes.set("DOM.scrollIntoViewIfNeeded", () => ({}));
+    socket.routes.set("Input.dispatchMouseEvent", () => ({}));
+    socket.routes.set("Input.insertText", () => ({}));
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const p = params as { expression: string; contextId?: number };
+      if (p.contextId === 77) {
+        if (p.expression.length > 2000) {
+          return { result: { type: "object", value: {} } }; // executor install into the frame world
+        }
+        if (p.expression.includes("snapshot")) {
+          return {
+            result: {
+              type: "object",
+              value: {
+                elements: [
+                  { index: 1, tag: "input", placeholder: "card holder", rect: { x: 5, y: 5, width: 100, height: 20 } },
+                  { index: 2, tag: "input", placeholder: "card number", rect: { x: 5, y: 30, width: 100, height: 20 } },
+                ],
+                piercing: PIERCING_EMPTY, tampered: false,
+              },
+            },
+          };
+        }
+        if (p.expression.includes("liveRect")) {
+          const m = p.expression.match(/liveRect\((\d+)\)/);
+          return {
+            result: {
+              type: "object",
+              value: {
+                rect: m && m[1] === "1"
+                  ? { x: 5, y: 5, width: 100, height: 20 }
+                  : { x: 5, y: 30, width: 100, height: 20 },
+              },
+            },
+          };
+        }
+        if (p.expression.includes("tagOf")) return { result: { type: "string", value: "input" } };
+        if (p.expression.includes("focus")) return { result: { type: "object", value: { ok: true } } };
+        if (p.expression.includes("scrollIntoView")) return { result: { type: "object", value: { done: true } } };
+        return { result: { type: "undefined" } };
+      }
+      if (p.expression.includes("__redhand.snapshot")) {
+        return {
+          result: {
+            type: "object",
+            value: {
+              elements: [{ index: 1, tag: "button", text: "Top Button", rect: { x: 10, y: 20, width: 90, height: 30 } }],
+              piercing: PIERCING_EMPTY, tampered: false,
+            },
+          },
+        };
+      }
+      return { result: { type: "undefined" } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    return { session, socket };
+  }
+
+  it("merges cross-origin frame elements into the snapshot with composed rects", async () => {
+    const { session } = makeFrameSession();
+    await session.attachToTab("tab-1");
+    const snap = await session.snapshot();
+    expect(snap.elements).toHaveLength(3); // 1 top + 2 frame
+    expect(snap.piercing.inProcessCrossOriginFrames).toBe(1);
+    const holder = snap.elements.find((e) => e.placeholder === "card holder");
+    expect(holder).toMatchObject({ index: 2, inFrame: true, rect: { x: 105, y: 55, width: 100, height: 20 } });
+    const number = snap.elements.find((e) => e.placeholder === "card number");
+    expect(number).toMatchObject({ index: 3, rect: { x: 105, y: 80, width: 100, height: 20 } });
+  });
+
+  it("click on a frame element dispatches at composed coordinates via translated local index", async () => {
+    const { session, socket } = makeFrameSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await session.click(2, "fast");
+    // the frame world was asked for liveRect(1) — the frame-local index of merged index 2
+    const liveRectEval = socket.sent.filter(
+      (f) => f["method"] === "Runtime.evaluate" && JSON.stringify(f["params"]).includes("liveRect"),
+    );
+    expect(liveRectEval.some((f) => JSON.stringify(f["params"]).includes("liveRect(1)") && JSON.stringify(f["params"]).includes("77"))).toBe(true);
+    // the trusted click lands at the composed point: frame origin (100,50) + local rect (5,5,100,20) center
+    const pressed = socket.sent.filter(
+      (f) => f["method"] === "Input.dispatchMouseEvent" && (f["params"] as { type?: string }).type === "mousePressed",
+    );
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0]?.["params"]).toMatchObject({ x: 155, y: 65 });
+  });
+
+  it("type into a frame element focuses through the isolated world with the local index", async () => {
+    const { session, socket } = makeFrameSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await session.type(3, "4242", "fast");
+    // focus(2) in the frame world — merged index 3 translates to frame-local 2
+    const focusEval = socket.sent.filter(
+      (f) => f["method"] === "Runtime.evaluate" && JSON.stringify(f["params"]).includes("focus") && JSON.stringify(f["params"]).includes("77"),
+    );
+    expect(focusEval.some((f) => JSON.stringify(f["params"]).includes("focus(2)"))).toBe(true);
+    const insert = socket.sent.filter((f) => f["method"] === "Input.insertText");
+    expect(insert).toHaveLength(1);
+    expect((insert[0]?.["params"] as { text: string }).text).toBe("4242");
+  });
+
+  it("composes nested in-process cross-origin frames through their owning frame", async () => {
+    const socket = new RoutingSocket();
+    socket.routes.set("Target.getTargets", () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page", title: "Nested", url: "https://top.local", attached: false }],
+    }));
+    socket.routes.set("Target.attachToTarget", () => ({ sessionId: "sess-1" }));
+    socket.routes.set("Page.navigate", () => ({}));
+    socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
+    socket.routes.set("Page.getFrameTree", () => ({
+      frameTree: {
+        frame: { id: "f-root", url: "https://top.local/" },
+        childFrames: [{
+          frame: { id: "f-outer", url: "https://pay.local/frame" },
+          childFrames: [{ frame: { id: "f-inner", url: "https://pay.local/inner" } }],
+        }],
+      },
+    }));
+    let worldSeq = 76;
+    socket.routes.set("Page.createIsolatedWorld", () => ({ executionContextId: ++worldSeq }));
+    socket.routes.set("DOM.getFrameOwner", (params) => ({
+      backendNodeId: (params as { frameId: string }).frameId === "f-outer" ? 5 : 6,
+    }));
+    socket.routes.set("DOM.getBoxModel", (params) => ({
+      model: {
+        border: (params as { backendNodeId: number }).backendNodeId === 5
+          ? [100, 50, 130, 50, 130, 70, 100, 70]
+          : [10, 10, 40, 10, 40, 30, 10, 30],
+      },
+    }));
+    socket.routes.set("DOM.scrollIntoViewIfNeeded", () => ({}));
+    socket.routes.set("Input.dispatchMouseEvent", () => ({}));
+    socket.routes.set("Input.insertText", () => ({}));
+    socket.routes.set("Runtime.evaluate", (params) => {
+      const p = params as { expression: string; contextId?: number };
+      if (p.contextId !== undefined) {
+        if (p.expression.length > 2000) return { result: { type: "object", value: {} } };
+        if (p.expression.includes("snapshot")) {
+          return { result: { type: "object", value: {
+            elements: [{ index: 1, tag: "input", placeholder: p.contextId === 77 ? "inner field" : "outer field", rect: { x: 5, y: 5, width: 100, height: 20 } }],
+            piercing: PIERCING_EMPTY, tampered: false,
+          } } };
+        }
+        if (p.expression.includes("liveRect")) return { result: { type: "object", value: { rect: { x: 5, y: 5, width: 100, height: 20 } } } };
+        if (p.expression.includes("tagOf")) return { result: { type: "string", value: "input" } };
+        if (p.expression.includes("focus")) return { result: { type: "object", value: { ok: true } } };
+        if (p.expression.includes("scrollIntoView")) return { result: { type: "object", value: { done: true } } };
+        return { result: { type: "undefined" } };
+      }
+      if (p.expression.includes("__redhand.snapshot")) {
+        return { result: { type: "object", value: {
+          elements: [{ index: 1, tag: "button", text: "Top", rect: { x: 10, y: 20, width: 90, height: 30 } }],
+          piercing: PIERCING_EMPTY, tampered: false,
+        } } };
+      }
+      return { result: { type: "undefined" } };
+    });
+    const session = BrowserSession.fromClient(CdpClient.fromSocket(socket));
+    await session.attachToTab("tab-1");
+    const snap = await session.snapshot();
+    expect(snap.elements).toHaveLength(3);
+    expect(snap.piercing.inProcessCrossOriginFrames).toBe(2);
+    // worlds register deepest-first (post-order walk): 77 = inner, 78 = outer
+    const inner = snap.elements.find((e) => e.placeholder === "inner field");
+    // inner rect composes its own owner box (10,10) INSIDE the outer frame's origin (100,50)
+    expect(inner).toMatchObject({ index: 2, rect: { x: 115, y: 65 } });
+    const outer = snap.elements.find((e) => e.placeholder === "outer field");
+    expect(outer).toMatchObject({ index: 3, rect: { x: 105, y: 55 } });
+    await session.click(2, "fast");
+    const pressed = socket.sent.filter(
+      (f) => f["method"] === "Input.dispatchMouseEvent" && (f["params"] as { type?: string }).type === "mousePressed",
+    );
+    // composed center: (100+10+5+50, 50+10+5+10) — outer origin + inner owner box + element rect
+    expect(pressed[0]?.["params"]).toMatchObject({ x: 165, y: 75 });
+  });
+  it("select on a frame element refuses with a typed VALIDATION error", async () => {
+    const { session } = makeFrameSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.select(2, "x")).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("upload on a frame element refuses with a typed VALIDATION error", async () => {
+    const { session } = makeFrameSession();
+    await session.attachToTab("tab-1");
+    await session.snapshot();
+    await expect(session.upload(2, ["C:/tmp/x.pdf"])).rejects.toMatchObject({ code: "VALIDATION" });
   });
 });

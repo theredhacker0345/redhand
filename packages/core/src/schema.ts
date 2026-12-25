@@ -77,6 +77,9 @@ export const piercingReportSchema = z.object({
   crossOriginFramesSkipped: z.number().int().min(0),
   /** OOPIF frames pierced through separate CDP sessions (driver-side count). */
   crossOriginFramesPierced: z.number().int().min(0).optional(),
+  /** Same-site cross-origin frames pierced in-process via isolated worlds
+   *  (driver-side count; no separate CDP target exists for them). */
+  inProcessCrossOriginFrames: z.number().int().min(0).optional(),
 });
 
 export type PiercingReport = z.infer<typeof piercingReportSchema>;

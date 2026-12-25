@@ -46,7 +46,7 @@ Each line: `index <tag [role]> "text" rect=(x,y,w,h) [disabled] (shadow) (frame)
 - `(shadow)` / `(frame)` markers tell you the element lives inside a shadow root or an
   iframe — act on it exactly like any other element; the coordinates are already
   composed for you (cross-origin frames are pierced through their own CDP sessions
-  where the attach mode supports it). The snapshot's `== PIERCING ==` footer reports
+  or in-process isolated worlds — both merge into the one snapshot). The snapshot's `== PIERCING ==` footer reports
   how many shadow roots and frames were pierced and whether any frames were still
   out of reach (content inaccessible — don't retry those).
 - `[REDACTED credential field]` = a credential field. You may type into it
@@ -126,6 +126,9 @@ Each line: `index <tag [role]> "text" rect=(x,y,w,h) [disabled] (shadow) (frame)
   click + click flows.
 - `browser_screenshot({clipElementIndex, highlightIndex})` — visual
   verification; clip to an element or highlight what you acted on.
+- `browser_print_pdf({printBackground, paperWidth, paperHeight, marginTop...})` —
+  print the page to PDF via the browser's own print pipeline; returns the
+  absolute file path on completion (same machinery as silent downloads).
 - `browser_evaluate(js)` — the escape hatch for data extraction and edge
   cases. Results are scanned for secret-shaped values. Never use it to read
   credential fields.

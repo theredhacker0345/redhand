@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.2.0-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.3.0-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -49,7 +49,7 @@ browser_type(2, "you@x.com")   browser_type(3, "••••••")   browser_c
 
 ## Contents
 
-[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 25 tools](#the-25-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
+[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 26 tools](#the-26-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
 
 ---
 
@@ -211,11 +211,11 @@ Rules:
 
 ---
 
-## The 25 tools
+## The 26 tools
 
 | Group | Tools |
 |---|---|
-| **See** | `browser_snapshot` (indexed, pierced incl. cross-origin frames, redacted; `diffOnly` mode) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_console` · `browser_network` · `browser_downloads` (absolute file path on completion) · `browser_downloads_policy` (opt-in, browser-wide) |
+| **See** | `browser_snapshot` (indexed, pierced incl. in-process cross-origin frames, redacted; `diffOnly` mode) · `browser_screenshot` (clip + highlight, secrets masked) · `browser_print_pdf` (page → PDF, absolute path back) · `browser_console` · `browser_network` · `browser_downloads` (absolute file path on completion) · `browser_downloads_policy` (opt-in, browser-wide) |
 | **Act** | `browser_click` (variants: right/middle button, double/triple, press-and-hold) · `browser_drag` (HTML5 DnD + legacy handlers, humanized path) · `browser_type` · `browser_press` (combos: `ctrl+shift+t`, `f5`) · `browser_scroll` (humanized wheel plan) · `browser_select` · `browser_hover` · `browser_fill` (many fields, one call) · `browser_act` (act by visible text — fuzzy resolve, honest ambiguity) · `browser_upload` (real files into `<input type=file>`, frames included) |
 | **Wait** | `browser_wait_settled` (mutation-quiet) · `browser_await` (text / selector count / URL — typed TIMEOUT) · `browser_download_wait` (download → absolute path) |
 | **Operate** | `browser_evaluate` · `browser_extract` (tables → header-keyed JSON, cards → field maps) · `browser_navigate` (trusted CDP navigation) · `browser_tabs` · `browser_create_tab` (opens in the background) · `browser_switch_tab` (default target; never raises the tab unless `bringToFront`) |
@@ -311,7 +311,7 @@ redhand/
 │   ├── core/          # CDP client (raw WebSocket, own implementation) + index layer
 │   ├── executor/      # in-page engine (TS → built to zero-dep JS, injected per page)
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
-│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 25 tools
+│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 26 tools
 │   └── cli/           # setup wizard, attach, serve
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load
@@ -380,6 +380,12 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 ---
 
 ## Release history
+
+### v4.3.0
+The whole-page release — agents stop leaving pages behind:
+- **In-process cross-origin frames pierce in** — snapshot, click and type now cross a genuinely cross-origin iframe boundary even when the browser keeps no out-of-process session for it: the driver creates a Chrome isolated world per frame (world name `redhand-frame-world`), installs the same zero-dep executor inside and merges the frame's elements into one snapshot with composed viewport coordinates. Act paths translate merged indices to the frame's own local registry (a latent OOPiF translation bug surfaced and fixed here too), and the piercing footer reports `in-process cross-origin frame(s)` honestly. Tools that cannot yet reach into that world (`browser_select`, `browser_upload`) refuse with a typed VALIDATION error naming the workaround instead of misfiring. Frame world handles are refreshed every snapshot and pruned when frames die.
+- **Implicit ARIA roles annotate every element** — the executor annotates snapshots with implicit roles from tag/type semantics (inputs → textbox/checkbox/radio, buttons, links, select → combobox, and so on), explicit `role` attributes always win. Agent lookups by role (`role=checkbox`) now match un-annotated forms. Discovery is annotation-only: the indexing set is unchanged, and the renderer now emits `[role=...]` (the documented line format) so every consumer parses roles deterministically.
+- **browser_print_pdf** — print the page to PDF (browser's print pipeline: headers/footers, paper size, page ranges), saved via the same download machinery as silent downloads; the absolute file path comes back. 26 tools.
 
 ### v4.2.0
 The no-dialogs release — agents finally own the file lifecycle:

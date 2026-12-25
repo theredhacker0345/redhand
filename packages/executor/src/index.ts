@@ -7,7 +7,7 @@
  * context via Runtime.evaluate or Page.addScriptToEvaluateOnNewDocument.
  */
 
-export const EXECUTOR_VERSION = "4.2.0";
+export const EXECUTOR_VERSION = "4.3.0";
 
 export const EXECUTOR_SOURCE = `
 (function () {
@@ -38,6 +38,46 @@ export const EXECUTOR_SOURCE = `
     menuitemradio: 1, tab: 1, option: 1, switch: 1, textbox: 1, searchbox: 1,
     combobox: 1, slider: 1, treeitem: 1, listbox: 1, spinbutton: 1
   };
+
+  /* Implicit ARIA roles (HTML-AAM): snapshot entries carry a role even when
+     the page author wrote no explicit role attribute — an <input
+     type="checkbox"> IS a checkbox to any a11y-aware consumer. Annotation
+     only: discovery/filtering never consults this, so the indexed element
+     set is unchanged. Explicit role attributes always win. */
+  var IMPLICIT_TAG_ROLES = {
+    BUTTON: 'button',
+    SELECT: 'combobox',
+    TEXTAREA: 'textbox',
+    DATALIST: 'listbox',
+    OPTION: 'option',
+    PROGRESS: 'progressbar',
+    DIALOG: 'dialog',
+    H1: 'heading', H2: 'heading', H3: 'heading',
+    H4: 'heading', H5: 'heading', H6: 'heading',
+    MAIN: 'main', NAV: 'navigation', ASIDE: 'complementary',
+    HEADER: 'banner', FOOTER: 'contentinfo'
+  };
+  var IMPLICIT_INPUT_ROLES = {
+    checkbox: 'checkbox', radio: 'radio',
+    button: 'button', submit: 'button', reset: 'button', image: 'button',
+    range: 'slider', number: 'spinbutton', search: 'searchbox',
+    email: 'textbox', tel: 'textbox', url: 'textbox', password: 'textbox',
+    text: 'textbox', date: 'textbox', time: 'textbox',
+    'datetime-local': 'textbox', month: 'textbox', week: 'textbox'
+  };
+  function implicitRole(el) {
+    var tag = el.tagName;
+    if (tag === 'INPUT') {
+      var type = (el.getAttribute('type') || 'text').toLowerCase();
+      return IMPLICIT_INPUT_ROLES[type] || null;
+    }
+    if (tag === 'A' && el.getAttribute('href') !== null) { return 'link'; }
+    if (tag === 'SELECT' && (el.multiple || Number(el.getAttribute('size')) > 1)) { return 'listbox'; }
+    var mapped = IMPLICIT_TAG_ROLES[tag];
+    if (mapped) { return mapped; }
+    if (el.isContentEditable) { return 'textbox'; }
+    return null;
+  }
 
   var BANNER_ID = 'redhand-overlay-banner';
   var CURSOR_ID = 'redhand-cursor-overlay';
@@ -695,7 +735,7 @@ export const EXECUTOR_SOURCE = `
       annotated.push(el);
       registry[index] = el;
       offsets[index] = { x: rec.ox, y: rec.oy };
-      var role = el.getAttribute('role');
+      var role = el.getAttribute('role') || implicitRole(el) || '';
       var entry = {
         index: index,
         tag: el.tagName.toLowerCase(),
@@ -1109,7 +1149,7 @@ export const EXECUTOR_SOURCE = `
     var record = { tag: el.tagName.toLowerCase() };
     var text = visibleText(el);
     if (text) { record['text'] = text; }
-    var role = el.getAttribute('role');
+    var role = el.getAttribute('role') || implicitRole(el) || '';
     if (role) { record['role'] = role; }
     if (el.tagName === 'A' && el.getAttribute('href')) { record['href'] = scrubHref(el.getAttribute('href')); }
     var links = [];
@@ -1278,7 +1318,7 @@ export const EXECUTOR_SOURCE = `
      the property non-configurable trips the tampered flag — the driver
      surfaces it instead of silently operating on forged data. */
   var API = {
-    version: '4.2.0',
+    version: '4.3.0',
     snapshot: snapshot,
     element: element,
     liveRect: liveRect,

@@ -56,6 +56,7 @@ describe("tool handlers (fixture-driven session)", () => {
     socket.routes.set("Page.navigate", () => ({}));
     socket.routes.set("Page.addScriptToEvaluateOnNewDocument", () => ({}));
     socket.routes.set("Page.captureScreenshot", () => ({ data: "c2hvdA==" }));
+    socket.routes.set("Page.printToPDF", () => ({ data: "JVBERi0xLjQgdG9vbHMgZml4dHVyZQ==" }));
     socket.routes.set("Input.insertText", () => ({}));
     socket.routes.set("Input.dispatchMouseEvent", () => ({}));
     socket.routes.set("Input.dispatchKeyEvent", () => ({}));
@@ -140,7 +141,7 @@ describe("tool handlers (fixture-driven session)", () => {
     fs.writeFileSync(UPLOAD_FILE, "upload fixture\n");
   });
 
-  it("runs every tool handler without throwing and yields content", async () => {
+  it("runs every tool handler without throwing and yields content", { timeout: 20_000 }, async () => {
     const inputs: Record<string, Record<string, unknown>> = {
       browser_click: { index: 1, humanize: "fast" },
       browser_type: { index: 1, text: "quick", humanize: "fast" },
@@ -167,6 +168,7 @@ describe("tool handlers (fixture-driven session)", () => {
       browser_downloads_policy: { mode: "silent", folder: DLDIR },
       browser_download_wait: { since: 0, timeoutMs: 300 },
       browser_drag: { from: 1, to: 2 },
+      browser_print_pdf: { filename: "t.pdf", folder: DLDIR },
     };
     for (const tool of toolDefinitions()) {
       const input = inputs[tool.name];

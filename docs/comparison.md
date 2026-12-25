@@ -20,6 +20,7 @@
 | **Network capture** (recon / HAR) | ✅ | ✅ | ✅ | ❌ | ✅ | 🟡 | ❌ |
 | **MCP server** (agent contract) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (own API) | ❌ |
 | **Evaluate JS / screenshots** | ✅ | ✅ | ✅ | 🟡 | ✅ | ✅ | ❌ |
+| **Cross-origin iframes pierce** (OOPiF + in-process worlds, one snapshot) | ✅ (v4.3.0) | ✅ (a11y tree covers frames) | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
 | Chrome / **Brave** / Edge support | ✅ all Chromium | ✅ | Chrome only-ish | Chrome | Chrome-family | ✅ | ✅ |
 | Self-hosted, local-only | ✅ (BSL 1.1 — free for individuals/security research) | ✅ | ✅ | 🟡 free tier, closed extension | ✅ | ✅ | ✅ |
 | **Security-research / bounty workflow** positioning | ✅ the niche | ❌ | ❌ | ❌ | 🟡 stealth-scraping | ❌ | ❌ |

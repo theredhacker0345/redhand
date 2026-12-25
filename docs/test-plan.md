@@ -109,7 +109,7 @@ export default defineConfig({
 | key press → mapped virtual key codes | unit (RoutingSocket fixtures) | Input.dispatchKeyEvent mapping | no |
 | screenshot base64 | unit (RoutingSocket fixtures) | capture + zod envelope | no |
 | unknown key → typed VALIDATION | unit (RoutingSocket fixtures) | error discipline | no |
-| every tool handler yields content | unit (fixture session) | all 25 tools execute | no |
+| every tool handler yields content | unit (fixture session) | all 26 tools execute | no |
 | headed attach never activates the tab | unit (TabSocket fixtures) | focus-free background operation (v4.1.0) | no |
 | headless attach activates; bringToFront opt-in | unit (TabSocket fixtures) | activation policy per attach mode | no |
 | per-call tab:<targetId> routes + default op untouched | unit (TabSocket fixtures) | parallel multi-tab without switching | no |
@@ -190,6 +190,12 @@ MV3 service workers require a real browser; CI cannot run them headless. Manual 
 | same-origin iframe content indexed with composed rects | unit (happy-dom, fake contentDocument) | offset composition math | no |
 | cross-origin iframe skipped + counted | unit (happy-dom, throwing contentDocument) | typed safe skip | no |
 | composed liveRect inside frames | unit (happy-dom) | frame clicks target the right point | no |
+| in-process cross-origin frame merge (fixture session) | getFrameTree → isolated world → merged snapshot with composed rects, piercing counter | no |
+| act-path merged⇄local index translation (fixture session) | click/type on frame elements dispatch via translated local indexes at composed coordinates | no |
+| select/upload on frame elements refuse typed | VALIDATION error naming the workaround | no |
+| implicit ARIA role annotation | textbox/checkbox/radio/button/link/combobox from tag+type semantics; explicit role wins; discovery set unchanged | no |
+| renderSnapshot emits [role=…] | the documented line format parses back deterministically | no |
+| print-to-PDF returns an absolute path | Page.printToPDF → file, path in the result | no |
 | domClick dispatches bubbling MouseEvent | unit (happy-dom) | occluded-tab fallback substrate | no |
 | highlight/unhighlight overlay lifecycle | unit (happy-dom) | screenshot highlight | no |
 | findFields: label/aria/name/id/placeholder/index matching | unit (happy-dom) | fill matching rules | no |
@@ -242,6 +248,7 @@ IPv4-literal URLs with `ERR_ADDRESS_INVALID`; `[::1]`/localhost work).
 | same-origin iframe descent + cross-origin typed skip | composed rects + safe skip, live | yes |
 | stale index → typed NOT_ATTACHED after navigation | index lifecycle | yes |
 | snapshot latency on the benchmark fixture | honest perf ceiling (p50 < 250ms gate; real numbers in docs/benchmarks.md) | yes |
+| cross-origin iframe payment through the merged snapshot | t09 of OperatorBench; frame fields typed and paid via postMessage-verified state | yes |
 | browser_extract on fixture tables/cards | structured extraction incl. redaction | yes |
 | browser_fill on a full form, verified via the page's own FormData dump | every field type end-to-end | yes |
 | browser_await on a real async page (met + typed timeout) | semantic waits live | yes |
