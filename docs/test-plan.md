@@ -109,7 +109,7 @@ export default defineConfig({
 | key press → mapped virtual key codes | unit (RoutingSocket fixtures) | Input.dispatchKeyEvent mapping | no |
 | screenshot base64 | unit (RoutingSocket fixtures) | capture + zod envelope | no |
 | unknown key → typed VALIDATION | unit (RoutingSocket fixtures) | error discipline | no |
-| every tool handler yields content | unit (fixture session) | all 26 tools execute | no |
+| every tool handler yields content | unit (fixture session) | all 27 tools execute | no |
 | headed attach never activates the tab | unit (TabSocket fixtures) | focus-free background operation (v4.1.0) | no |
 | headless attach activates; bringToFront opt-in | unit (TabSocket fixtures) | activation policy per attach mode | no |
 | per-call tab:<targetId> routes + default op untouched | unit (TabSocket fixtures) | parallel multi-tab without switching | no |

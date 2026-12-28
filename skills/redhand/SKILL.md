@@ -129,6 +129,10 @@ Each line: `index <tag [role]> "text" rect=(x,y,w,h) [disabled] (shadow) (frame)
 - `browser_print_pdf({printBackground, paperWidth, paperHeight, marginTop...})` —
   print the page to PDF via the browser's own print pipeline; returns the
   absolute file path on completion (same machinery as silent downloads).
+- `browser_setup` — attach state and the exact next step when no browser
+  is reachable (bridge pairing pending → it hands you the pairing token to
+  relay to the user verbatim; cdp mode → the launcher command). Call it when
+  a browser_* tool fails instead of retrying blind.
 - `browser_evaluate(js)` — the escape hatch for data extraction and edge
   cases. Results are scanned for secret-shaped values. Never use it to read
   credential fields.

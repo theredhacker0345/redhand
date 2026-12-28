@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.3.1-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.4.0-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -49,7 +49,7 @@ browser_type(2, "you@x.com")   browser_type(3, "••••••")   browser_c
 
 ## Contents
 
-[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 26 tools](#the-26-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
+[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 27 tools](#the-27-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
 
 ---
 
@@ -211,7 +211,7 @@ Rules:
 
 ---
 
-## The 26 tools
+## The 27 tools
 
 | Group | Tools |
 |---|---|
@@ -311,7 +311,7 @@ redhand/
 │   ├── core/          # CDP client (raw WebSocket, own implementation) + index layer
 │   ├── executor/      # in-page engine (TS → built to zero-dep JS, injected per page)
 │   ├── humanize/      # curves, dwell, cadence typing, event hygiene
-│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 26 tools
+│   ├── mcp/           # MCP server (stdio + streamable HTTP) — 27 tools
 │   └── cli/           # setup wizard, attach, serve
 ├── bridge/            # redhand-bridge companion extension (chrome.debugger → WS loopback)
 ├── skills/redhand/    # SKILL.md — the operating manual agents load
@@ -380,6 +380,13 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 ---
 
 ## Release history
+
+### v4.4.0
+The onboarding release — agents stop dead-ending at attach:
+- **Hub-port rescue.** Two MCP clients on one machine both spawning redhand used to mean the second server died at boot (bridge hub port taken) and the client showed a bare connection closed. Now: if another redhand instance holds the bridge hub, the new server probes for a CDP browser and attaches through it instead — the same browser the other instance may be driving is not required; any reachable CDP browser works. If nothing answers, the failure is a typed, specific error naming both facts (hub held, no CDP) and both fixes (close the other client, or set REDHAND_MODE=cdp with a launcher browser up).
+- **Attach failure carries the fix.** When bridge pairing is pending, the attach error now contains the pairing token and the exact sentence to relay to the user — the agent relays it instead of the user digging through server logs. And when the extension never pairs but a CDP browser is reachable, attach falls back to CDP automatically instead of timing out.
+- **browser_setup (27 tools)** — one call that reports attach mode, hub port, extension connection, and the next step; when unpaired it hands back the pairing token for the agent to relay. Wired as a no-attach tool so it works exactly when everything else is broken.
+- **Instructions carry the decision tree** — the server instructions now say: operate via the browser_* tools; the CLI is setup/ops only; first call failing → browser_setup, never retry blind.
 
 ### v4.3.1
 Security fix — screenshot masking parity (issue #2):

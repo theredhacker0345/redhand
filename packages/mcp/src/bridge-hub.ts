@@ -123,7 +123,7 @@ export class BridgeHub {
   private extensionSocket: WebSocket | null = null;
   private agentSocket: WebSocket | null = null;
   private readonly token: string;
-  private port = 0;
+  port: number = 0;
   private readonly host: string;
   private readonly pingIntervalMs: number;
   private readonly authTimeoutMs: number;

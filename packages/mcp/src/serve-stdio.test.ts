@@ -22,9 +22,9 @@ const TOKEN = "e2e0pairing0token0123456789abcdef0123";
 const children: ChildProcess[] = [];
 
 /** Spawn the built server with a pinned pairing token; stderr is read live. */
-function spawnServe(port: string): { child: ChildProcess; read: () => string } {
+function spawnServe(port: string, cdpPort?: string): { child: ChildProcess; read: () => string } {
   const child = spawn(process.execPath, [ENTRY], {
-    env: { ...process.env, REDHAND_BRIDGE_PORT: port, REDHAND_BRIDGE_TOKEN: TOKEN },
+    env: { ...process.env, REDHAND_BRIDGE_PORT: port, REDHAND_BRIDGE_TOKEN: TOKEN, ...(cdpPort !== undefined ? { REDHAND_CDP_PORT: cdpPort } : {}) },
     stdio: ["pipe", "pipe", "pipe"],
   });
   children.push(child);
@@ -141,11 +141,13 @@ describe("serve process lifecycle", () => {
     const first = spawnServe("0");
     const match = await waitForStderr(first.read, /listening on ws:\/\/127\.0\.0\.1:(\d+)\/\?role=extension/);
     const port = match[1] ?? "";
-    const second = spawnServe(port);
+    /* the second instance probes CDP before giving up — aim it at a closed port so the fail-loudly path is what runs */
+    const second = spawnServe(port, "59870");
     expect(await exitWithin(second.child)).not.toBe(0);
     const secondStderr = second.read();
     expect(secondStderr).toContain("BIND_FAILED");
-    expect(secondStderr).toContain("already in use");
+    expect(secondStderr).toContain("held by another redhand instance");
+    expect(secondStderr).toContain("no CDP browser answered");
     // The first instance survives the collision — its hub is still there.
     const dial = new WebSocket(`ws://127.0.0.1:${port}/?role=extension`);
     await new Promise<void>((resolve, reject) => {

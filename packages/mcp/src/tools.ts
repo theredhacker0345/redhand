@@ -18,6 +18,46 @@ export type ToolResultContent = CallToolResult["content"];
 
 export type SessionGetter = () => Promise<BrowserSession>;
 
+/** Live attach state, gathered by the server (it owns the hub and the
+ *  attach decision — the session may not exist yet). */
+export interface AttachStatus {
+  mode: "bridge" | "cdp";
+  hubPort: number | null;
+  hubExtensionConnected: boolean | null;
+  pairingToken: string | null;
+  cdpPort: number;
+  attached: boolean;
+}
+
+let setupStatusProvider: (() => AttachStatus) | null = null;
+/** Wired by createServer — browser_setup reads the server's live state. */
+export function setSetupStatusProvider(fn: () => AttachStatus): void {
+  setupStatusProvider = fn;
+}
+
+function renderAttachStatus(st: AttachStatus): string {
+  const lines: string[] = [];
+  lines.push("== REDHAND ATTACH STATUS ==");
+  lines.push("mode: " + st.mode);
+  if (st.mode === "bridge") {
+    lines.push("bridge hub: port " + (st.hubPort ?? "?") + ", extension " + (st.hubExtensionConnected ? "connected" : "NOT connected"));
+    if (st.hubExtensionConnected === false && st.pairingToken) {
+      lines.push("NEXT STEP — relay this to the user verbatim:");
+      lines.push("paste this pairing token into the redhand-bridge extension popup (one time): " + st.pairingToken);
+    } else if (st.hubExtensionConnected === false) {
+      lines.push("NEXT STEP — the extension is not connected and no pairing token is available; run 'redhand setup' and load the bridge extension");
+    } else {
+      lines.push("the extension is connected — attach happens on the first acting tool call");
+    }
+  } else {
+    lines.push("cdp attach: waiting for a browser on port " + st.cdpPort + (st.attached ? " — attached" : ""));
+    if (!st.attached) {
+      lines.push("NEXT STEP — start a browser with --remote-debugging-port=" + st.cdpPort + " (redhand setup creates the shortcut), or ask the user to");
+    }
+  }
+  return lines.join("\n");
+}
+
 export interface ToolDefinition {
   name: string;
   description: string;
@@ -590,6 +630,18 @@ export function toolDefinitions(): ToolDefinition[] {
         );
         await session.waitSettled(tabOf(input));
         return textResult(`== PDF EXPORTED ==\npath: ${result.path}\nbytes: ${result.bytes}`);
+      },
+    },
+    {
+      name: "browser_setup",
+      description:
+        "Report redhand's attach state and the exact next step when the browser is not reachable yet: attach mode, bridge hub port, extension connection, and — when bridge pairing is pending — the pairing token to relay to the user verbatim. Call this when a browser_* tool fails or seems to hang; do not retry blind.",
+      inputSchema: {},
+      run: async () => {
+        if (setupStatusProvider === null) {
+          throw new RedhandError("VALIDATION", "attach status is not wired in this server build");
+        }
+        return textResult(renderAttachStatus(setupStatusProvider()));
       },
     },
     {

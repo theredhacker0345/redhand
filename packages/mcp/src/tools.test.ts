@@ -5,7 +5,7 @@ import path from "node:path";
 import { CdpClient, RedhandError } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
 import { BrowserSession } from "./session.js";
-import { toolDefinitions } from "./tools.js";
+import { setSetupStatusProvider, toolDefinitions } from "./tools.js";
 
 const UPLOAD_FILE = path.join(os.tmpdir(), `redhand-tools-test-${process.pid}.txt`);
 const DLDIR = fs.mkdtempSync(path.join(os.tmpdir(), "rh-dl-tools-"));
@@ -41,6 +41,7 @@ class RoutingSocket implements SocketLike {
 }
 
 describe("tool handlers (fixture-driven session)", () => {
+  setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "probe-token", cdpPort: 9222, attached: false }));
   let socket: RoutingSocket;
   let session: BrowserSession;
 

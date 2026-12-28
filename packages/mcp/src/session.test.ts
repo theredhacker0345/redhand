@@ -4,10 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { CdpClient } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
+import { AGENT_INSTRUCTIONS, createServer, probeCdp } from "./index.js";
+import { setSetupStatusProvider } from "./tools.js";
 import { BrowserSession, scrubSecrets, scrubUrl } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
 const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
+setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "probe-token", cdpPort: 9222, attached: false }));
 
 /** Fixture-driven socket: routes CDP methods to canned results (no real socket). */
 class RoutingSocket implements SocketLike {
@@ -1072,6 +1075,42 @@ describe("click variants + drag (fixture-driven)", () => {
   });
 });
 
+describe("onboarding — attach rescue and browser_setup (4.4.0)", () => {
+  it("probeCdp is true against a live HTTP endpoint and false against a closed port", async () => {
+    const http = await import("node:http");
+    const srv = http.createServer((_req, res) => { res.writeHead(200); res.end('{"Browser": "probe/1"}'); });
+    await new Promise<void>((r) => srv.listen(59871, "127.0.0.1", () => r()));
+    expect(await probeCdp(59871, "127.0.0.1", 1000)).toBe(true);
+    expect(await probeCdp(59870, "127.0.0.1", 300)).toBe(false);
+    srv.close();
+  });
+
+  it("bridge attach failure names the pairing token and the exact relay step", async () => {
+    const created = createServer({ mode: "bridge", bridgePort: 0, port: 59870, bridgeWaitMs: 250 });
+    await created.hub?.start();
+    await expect(created.getSession()).rejects.toThrow(/relay it to the user verbatim/);
+    const token = created.hub?.pairingToken ?? "";
+    await expect(created.getSession()).rejects.toThrow(token);
+    await expect(created.getSession()).rejects.toThrow(/remote-debugging-port=59870/);
+    created.hub?.close();
+  });
+
+  it("browser_setup renders the pairing token and next step when unpaired", async () => {
+    setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "tok-123", cdpPort: 9222, attached: false }));
+    const def = toolDefinitions().find((t) => t.name === "browser_setup");
+    if (def === undefined) { throw new Error("browser_setup missing from toolDefinitions"); }
+    const result = await def.run(async () => { throw new Error("must not attach"); }, {});
+    const text = result.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+    expect(text).toContain("mode: bridge");
+    expect(text).toContain("tok-123");
+    expect(text).toContain("NEXT STEP");
+  });
+
+  it("instructions tell the agent about browser_setup and the ops-only CLI", () => {
+    expect(AGENT_INSTRUCTIONS).toContain("browser_setup");
+    expect(AGENT_INSTRUCTIONS).toContain("setup/ops only");
+  });
+});
 describe("in-process cross-origin frame piercing (fixture-driven)", () => {
   function makeFrameSession(): { session: BrowserSession; socket: RoutingSocket } {
     const socket = new RoutingSocket();

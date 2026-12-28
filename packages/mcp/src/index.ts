@@ -1,13 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { RedhandError } from "@redhand/core";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { BridgeHub } from "./bridge-hub.js";
 import { loadOrCreatePairingToken } from "./pairing-store.js";
 import { BrowserSession } from "./session.js";
-import { toolDefinitions } from "./tools.js";
+import { toolDefinitions, setSetupStatusProvider } from "./tools.js";
 
 export { BrowserSession, type HumanizeMode, type NetworkEntry, type ConsoleEntry, type DownloadEntry } from "./session.js";
 export { hubHandshakePrelude } from "./session.js";
-export { toolDefinitions, type ToolDefinition, type ToolResultContent } from "./tools.js";
+export { toolDefinitions, setSetupStatusProvider, type ToolDefinition, type ToolResultContent, type AttachStatus } from "./tools.js";
 export { BridgeHub, computeHubHmac, generatePairingToken, type BridgeHubOptions, type BridgeHubTab } from "./bridge-hub.js";
 
 /**
@@ -17,6 +18,7 @@ export { BridgeHub, computeHubHmac, generatePairingToken, type BridgeHubOptions,
  */
 export const AGENT_INSTRUCTIONS = [
   "redhand operates the user's real browser — it is already attached, so do not reach for other browser tools; if a capability is missing, say so.",
+  "If the first tool call fails or hangs, attach is not ready: call browser_setup — it reports the attach mode and the exact next step (when bridge pairing is pending it hands you the pairing token to relay to the user verbatim). Never operate pages through the redhand CLI — it is setup/ops only; every browser action lives in these tools.",
   "",
   "The loop:",
   "1. browser_snapshot → indexed elements (buttons, links, inputs, selects, textareas) with text, rects and roles.",
@@ -46,6 +48,8 @@ export const AGENT_INSTRUCTIONS = [
 ].join("\n");
 
 export interface RedhandServerOptions {
+  /** How long bridge mode waits for the extension before falling back to CDP. */
+  bridgeWaitMs?: number;
   /**
    * Attach mode:
    *  - "bridge" (default): start the loopback hub; the companion extension
@@ -70,6 +74,10 @@ export interface RedhandServerOptions {
 export interface RedhandServer {
   server: McpServer;
   hub: BridgeHub | null;
+  /** Re-point the server at a different attach mode (the hub-bind rescue). */
+  setMode: (mode: "bridge" | "cdp") => void;
+  /** Live attach state for the browser_setup tool. */
+  setupInfo: () => Record<string, unknown>;
   /** Attaches to the browser (lazily on first tool call in bridge mode). */
   getSession: () => Promise<BrowserSession>;
   /** The live session without connecting one — shutdown hooks use this to
@@ -78,9 +86,19 @@ export interface RedhandServer {
 }
 
 /** Build an McpServer whose tools lazily attach to the local browser. */
+/** Probe a CDP browser endpoint. True when something answers within the timeout. */
+export async function probeCdp(port: number, host: string, timeoutMs = 2000): Promise<boolean> {
+  try {
+    const res = await fetch(`http:${host}:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function createServer(options: RedhandServerOptions = {}): RedhandServer {
-  const state: { session: BrowserSession | null } = { session: options.session ?? null };
-  const mode = options.mode ?? "bridge";
+  const state: { session: BrowserSession | null; mode: "bridge" | "cdp" } = { session: options.session ?? null, mode: options.mode ?? "bridge" };
+  const mode = state.mode;
   const cdpPort = options.port ?? Number(process.env["REDHAND_CDP_PORT"] ?? 9222);
   const hub =
     mode === "bridge"
@@ -98,18 +116,33 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
 
   const getBaseSession = async (): Promise<BrowserSession> => {
     if (state.session !== null) return state.session;
-    if (mode === "cdp") {
+    if (state.mode === "cdp") {
       const cdpHost = process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1";
       state.session = await BrowserSession.connect({ port: cdpPort, host: cdpHost, allowOopif: true });
     } else {
       // Bridge mode: wait for the extension peer, then attach through the hub.
-      const deadline = Date.now() + 120_000;
+      const deadline = Date.now() + (options.bridgeWaitMs ?? 120_000);
       while ((hub?.extensionConnected ?? false) === false && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 300));
       }
       if (hub === null || !hub.extensionConnected) {
+        /* Another redhand instance may hold the browser while this one
+           never got paired — if a CDP browser is reachable, operate
+           through it instead of dead-ending the agent. */
+        const cdpUp = await probeCdp(cdpPort, process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1");
+        if (cdpUp) {
+          state.mode = "cdp";
+          process.stderr.write(`redhand: bridge extension not paired — attaching over CDP on port ${cdpPort} instead\n`);
+          state.session = await BrowserSession.connect({ port: cdpPort, host: process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1", allowOopif: true });
+          return state.session;
+        }
         throw new Error(
-          "bridge extension not connected — load the redhand-bridge extension and paste the pairing token (see redhand setup)",
+          [
+            `bridge extension not connected — redhand is in bridge mode and no CDP browser answered on port ${cdpPort}.`,
+            "Fix (one time): paste this pairing token into the redhand-bridge extension popup — relay it to the user verbatim:",
+            hub === null ? "(no hub available)" : hub.pairingToken,
+            `Alternatively: start a browser with --remote-debugging-port=${cdpPort} (redhand setup creates the shortcut) and the next call attaches over CDP.`,
+          ].join(" "),
         );
       }
       state.session = await BrowserSession.connect({ wsUrl: hub.agentUrl, token: hub.pairingToken });
@@ -120,7 +153,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
   /* Tab-scoped tools need a tab attached; pure tab management must not grab
    * one — auto-attaching on browser_tabs hijacks whatever tab happens to be
    * first in the strip (often one the user is actively using). */
-  const NO_ATTACH_TOOLS = new Set(["browser_tabs", "browser_switch_tab"]);
+  const NO_ATTACH_TOOLS = new Set(["browser_tabs", "browser_switch_tab", "browser_setup"]);
   const sessionForTool = (toolName: string) => async (): Promise<BrowserSession> => {
     const session = await getBaseSession();
     if (!NO_ATTACH_TOOLS.has(toolName)) {
@@ -129,7 +162,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "4.3.1" }, { instructions: AGENT_INSTRUCTIONS });
+  const server = new McpServer({ name: "redhand", version: "4.4.0" }, { instructions: AGENT_INSTRUCTIONS });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
@@ -141,7 +174,29 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
       }
     });
   }
-  return { server, hub, getSession: sessionForTool("__default__"), peekSession: () => state.session };
+  setSetupStatusProvider(() => ({
+    mode: state.mode,
+    hubPort: hub?.port ?? null,
+    hubExtensionConnected: hub === null ? null : hub.extensionConnected,
+    pairingToken: hub === null ? null : hub.pairingToken,
+    cdpPort,
+    attached: state.session !== null,
+  }));
+  return {
+    server,
+    hub,
+    getSession: sessionForTool("__default__"),
+    peekSession: () => state.session,
+    setMode: (m) => { state.mode = m; },
+    setupInfo: () => ({
+      mode: state.mode,
+      hubPort: hub?.port ?? null,
+      hubExtensionConnected: hub === null ? null : hub.extensionConnected,
+      pairingToken: hub === null ? null : hub.pairingToken,
+      cdpPort,
+      attached: state.session !== null,
+    }),
+  };
 }
 
 /**
@@ -183,20 +238,44 @@ export async function main(): Promise<void> {
   if (mode === "bridge" && hub !== null) {
     // Bind BEFORE announcing. v0.2.0 logged "listening" here without ever
     // calling hub.start(), so the extension got connection-refused (issue #1).
-    await hub.start();
-    /* The pairing token is printed on its own line — never inside a URL,
-       so nothing that captures stderr (MCP client logs) learns the secret
-       embedded anywhere it can replay. */
-    process.stderr.write(
-      `redhand bridge hub listening on ${hub.extensionUrl}\n` +
-        `pairing token: ${hub.pairingToken}\n` +
-        `paste this token into the redhand-bridge extension popup (one time)\n`,
-    );
-  } else {
+    try {
+      await hub.start();
+      /* The pairing token is printed on its own line — never inside a URL,
+         so nothing that captures stderr (MCP client logs) learns the secret
+         embedded anywhere it can replay. */
+      process.stderr.write(
+        `redhand bridge hub listening on ${hub.extensionUrl}\n` +
+          `pairing token: ${hub.pairingToken}\n` +
+          `paste this token into the redhand-bridge extension popup (one time)\n`,
+      );
+    } catch (err) {
+      /* Another redhand MCP server may already own the hub port (two
+         clients on one machine). Dead-ending this server is the wrong
+         answer when a CDP browser is reachable — operate through that,
+         and say loudly which mode won. */
+      const cdpPort = Number(process.env["REDHAND_CDP_PORT"] ?? 9222);
+      const cdpHost = process.env["REDHAND_CDP_HOST"] ?? "127.0.0.1";
+      if (await probeCdp(cdpPort, cdpHost)) {
+        created.setMode("cdp");
+        process.stderr.write(
+          `redhand: bridge hub port taken by another redhand instance — attaching over CDP on port ${cdpPort} instead\n`,
+        );
+      } else {
+        throw new RedhandError(
+          "BIND_FAILED",
+          "bridge hub port is held by another redhand instance and no CDP browser answered on port " +
+            cdpPort +
+            " — close the other client's redhand server, or set REDHAND_MODE=cdp in this client's config with a launcher browser up",
+          err instanceof Error ? err : undefined,
+        );
+      }
+    }
+  }
+  if (created.setupInfo().mode === "cdp") {
     process.stderr.write(
       `redhand cdp attach mode — waiting for a browser on port ${process.env["REDHAND_CDP_PORT"] ?? 9222}\n`,
     );
   }
   await server.connect(new StdioServerTransport());
-  process.stderr.write(`redhand MCP ready (stdio, ${mode} mode) — attach happens lazily on first tool call\n`);
+  process.stderr.write(`redhand MCP ready (stdio, ${created.setupInfo().mode} mode) — attach happens lazily on first tool call\n`);
 }
