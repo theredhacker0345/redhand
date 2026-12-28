@@ -195,6 +195,7 @@ MV3 service workers require a real browser; CI cannot run them headless. Manual 
 | select/upload on frame elements refuse typed | VALIDATION error naming the workaround | no |
 | implicit ARIA role annotation | textbox/checkbox/radio/button/link/combobox from tag+type semantics; explicit role wins; discovery set unchanged | no |
 | renderSnapshot emits [role=…] | the documented line format parses back deterministically | no |
+| screenshot masking parity with snapshot redaction (issue #2) | shadow-root (open+closed), same-origin frame offsets composed, td/div carriers masked, budget-bounded | no |
 | print-to-PDF returns an absolute path | Page.printToPDF → file, path in the result | no |
 | domClick dispatches bubbling MouseEvent | unit (happy-dom) | occluded-tab fallback substrate | no |
 | highlight/unhighlight overlay lifecycle | unit (happy-dom) | screenshot highlight | no |

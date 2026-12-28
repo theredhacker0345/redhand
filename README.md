@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.3.0-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.3.1-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -380,6 +380,10 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 ---
 
 ## Release history
+
+### v4.3.1
+Security fix — screenshot masking parity (issue #2):
+- **The pixel layer now hides what the text layer hides.** `maskSecrets` (the pass that draws mask overlays before `browser_screenshot` captures) walked only the top document and only a narrow tag list — sensitive inputs inside open OR CLOSED shadow roots, inputs inside same-origin iframe documents, and secret-shaped tokens rendered in `td`/`th`/`div`/`p`/`li`/`a` wrappers (dashboard API-key tables, toast banners) reached the PNG in cleartext while `browser_snapshot` redacted the same values. The masker now walks exactly what the snapshot walker can reach — every recorded shadow root (the `attachShadow` patch records closed roots too), every discovered same-origin frame document (frame offsets composed with the same math as `liveRect`), and the widened carrier list — under a global 2000-mask budget. Verified on a live reproduction: three secrets visible in the 4.3.0 screenshot, all masked in 4.3.1 with innocent text untouched.
 
 ### v4.3.0
 The whole-page release — agents stop leaving pages behind:

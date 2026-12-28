@@ -393,6 +393,50 @@ describe("executor screenshot masking — page-rendered secrets", () => {
   });
 });
 
+describe("executor screenshot masking — pierced containers (snapshot parity)", () => {
+  const gh = "ghp_" + "a".repeat(20);
+  const sk = "sk-proj-" + "a".repeat(20);
+  it("masks sensitive inputs inside OPEN and CLOSED shadow roots", () => {
+    setupWindow(`<div id="h1"></div><div id="h2"></div><div id="plain">Deploy</div>`);
+    const open = (document.querySelector("#h1") as HTMLElement).attachShadow({ mode: "open" });
+    open.innerHTML = `<input name="api_key" value="${sk}" data-x="0" data-y="0" data-w="200" data-h="24">`;
+    const closed = (document.querySelector("#h2") as HTMLElement).attachShadow({ mode: "closed" });
+    closed.innerHTML = `<input name="secret_token" value="AKIAIOSFODNN7EXAMPLE" data-x="0" data-y="30" data-w="200" data-h="24">`;
+    const result = api().maskSecrets();
+    expect((result as Record<string, unknown>)["masked"]).toBe(2);
+    expect(document.querySelectorAll(".redhand-secret-mask").length).toBe(2);
+  });
+
+  it("masks secret-shaped tokens rendered in div/td/p wrappers", () => {
+    setupWindow(
+      `<table><tr><td data-x="0" data-y="0" data-w="300" data-h="20">${gh}</td></tr></table>
+       <p data-x="0" data-y="40" data-w="300" data-h="20">${sk}</p>
+       <button data-x="0" data-y="80" data-w="300" data-h="20">Deploy to production</button>`,
+    );
+    const result = api().maskSecrets();
+    expect((result as Record<string, unknown>)["masked"]).toBe(2);
+    expect(document.querySelectorAll(".redhand-secret-mask").length).toBe(2);
+  });
+
+  it("masks sensitive inputs inside same-origin frame documents with composed offsets", () => {
+    setupWindow(`<button id="top" data-x="0" data-y="0">top</button>`);
+    const frameDoc = document.implementation.createHTMLDocument();
+    frameDoc.body.innerHTML = `<input name="api_key" value="${sk}" data-x="5" data-y="6" data-w="200" data-h="24">`;
+    if (frameDoc.defaultView) { installRectPatch(frameDoc.defaultView as Window); }
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("data-x", "10");
+    iframe.setAttribute("data-y", "20");
+    Object.defineProperty(iframe, "contentDocument", { value: frameDoc });
+    document.body.appendChild(iframe);
+    api().snapshot(); // populate frameDocs — the masker walks what the walker discovered
+    const result = api().maskSecrets();
+    expect((result as Record<string, unknown>)["masked"]).toBe(1);
+    const mask = document.querySelector(".redhand-secret-mask") as HTMLElement;
+    const style = String(mask.getAttribute("style"));
+    expect(style).toContain("left:15px");
+    expect(style).toContain("top:26px");
+  });
+});
 describe("executor piercing — same-origin iframes", () => {
   function fakeFrame(doc: Document, x: string, y: string): HTMLIFrameElement {
     const iframe = document.createElement("iframe");

@@ -7,7 +7,7 @@
  * context via Runtime.evaluate or Page.addScriptToEvaluateOnNewDocument.
  */
 
-export const EXECUTOR_VERSION = "4.3.0";
+export const EXECUTOR_VERSION = "4.3.1";
 
 export const EXECUTOR_SOURCE = `
 (function () {
@@ -343,49 +343,77 @@ export const EXECUTOR_SOURCE = `
     return text;
   }
 
+  /* Carrier tags for secret-shaped RENDERED text: the old list missed the
+     wrappers dashboards actually render tokens in (td/th table cells,
+     div/p toast and banner bodies, li rows, a/link chips, label text). */
+  var CARRIER_SELECTOR = 'button, code, pre, span, div, p, td, th, li, a, label, strong, em, dt, dd, figcaption, blockquote, [contenteditable]';
+  /* Global mask budget per call — bounds the walk on huge pages. */
+  var MASK_BUDGET = 2000;
+
   function maskSecrets() {
-    var fields = document.querySelectorAll('input,textarea');
+    /* Walk EVERYTHING the snapshot walker can reach: the top document,
+       every recorded shadow root (open AND closed — attachShadow is
+       patched at install time), and every discovered same-origin frame
+       document. Parity with snapshot redaction is the contract: if the
+       text layer hides it, the pixel layer must hide it too. */
+    var containers = piercedContainers();
     var added = 0;
-    for (var i = 0; i < fields.length; i++) {
-      var el = fields[i];
-      if (!isSensitiveField(el)) { continue; }
-      if (!isVisible(el)) { continue; }
-      added = added + drawMask(el);
-    }
-    /* Secret-shaped RENDERED text: copy chips, code blocks, custom
-       credential displays. Bounded walk over likely carriers; elements
-       nested inside an already-masked one are skipped. */
-    var carriers = document.querySelectorAll('button, code, pre, span, [contenteditable]');
-    var cap = carriers.length > 2000 ? 2000 : carriers.length;
-    for (var j = 0; j < cap; j++) {
-      var carrier = carriers[j];
-      if (!isVisible(carrier)) { continue; }
-      var parent = carrier.parentNode;
-      var alreadyMasked = false;
-      while (parent && parent !== document.body) {
-        if (parent.className && String(parent.className).indexOf(MASK_CLASS) !== -1) { alreadyMasked = true; break; }
-        parent = parent.parentNode;
-      }
-      if (alreadyMasked) { continue; }
-      var own = ownText(carrier);
-      if (!own || !secretShaped(own)) { continue; }
-      added = added + drawMask(carrier);
+    for (var c = 0; c < containers.length; c++) {
+      added = added + maskContainer(containers[c], MASK_BUDGET - added);
+      if (added >= MASK_BUDGET) { break; }
     }
     return { masked: added };
   }
 
+  function maskContainer(root, budget) {
+    var added = 0;
+    var fields = root.querySelectorAll('input,textarea');
+    for (var i = 0; i < fields.length && added < budget; i++) {
+      var el = fields[i];
+      if (!isSensitiveField(el) || !isVisible(el)) { continue; }
+      added = added + drawMask(el);
+    }
+    var carriers = root.querySelectorAll(CARRIER_SELECTOR);
+    var cap = carriers.length > budget - added ? budget - added : carriers.length;
+    for (var j = 0; j < cap; j++) {
+      var carrier = carriers[j];
+      if (!isVisible(carrier) || maskedAncestor(carrier)) { continue; }
+      var own = ownText(carrier);
+      if (!own || !secretShaped(own)) { continue; }
+      added = added + drawMask(carrier);
+    }
+    return added;
+  }
+
+  function maskedAncestor(el) {
+    var parent = el.parentNode;
+    for (var hops = 0; parent && hops < 50; hops++) {
+      if (parent.className && String(parent.className).indexOf(MASK_CLASS) !== -1) { return true; }
+      parent = parent.parentNode;
+    }
+    return false;
+  }
+
+  /* Masks live in the TOP document at TOP-viewport coordinates: elements
+     inside same-origin frames get their frame offset composed (the same
+     math liveRect uses); shadow-root elements report top-viewport rects
+     directly. A mask inside the frame document would clip to the frame.
+     Same-origin frames discovered after the latest walk are not in
+     frameDocs yet — those are covered on the next walk, like the rest of
+     the piercing state. */
   function drawMask(el) {
     var r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) { return 0; }
+    var off = freshFrameOffset(el, { x: 0, y: 0 });
     var m = document.createElement('div');
     m.className = MASK_CLASS;
     m.setAttribute('style', 'position:fixed;z-index:2147483645;pointer-events:none;background:#111827;'
-      + 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px');
+      + 'left:' + (r.left + off.x) + 'px;top:' + (r.top + off.y) + 'px;width:' + r.width + 'px;height:' + r.height + 'px');
     document.body.appendChild(m);
     return 1;
   }
 
-  function unmask() {
+    function unmask() {
     document.querySelectorAll('.' + MASK_CLASS).forEach(function (m) {
       if (m.parentNode) { m.parentNode.removeChild(m); }
     });
@@ -1318,7 +1346,7 @@ export const EXECUTOR_SOURCE = `
      the property non-configurable trips the tampered flag — the driver
      surfaces it instead of silently operating on forged data. */
   var API = {
-    version: '4.3.0',
+    version: '4.3.1',
     snapshot: snapshot,
     element: element,
     liveRect: liveRect,
