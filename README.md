@@ -21,7 +21,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
   <img src="docs/redhand-promo.gif" alt="redhand in action — ghost typing with typo-correction, click ripple, visibility banner" width="720">
 </p>
 
-<p align="center"><strong>32 ms</strong> element snapshots · <strong>18</strong> operator tools · <strong>3</strong> runtime dependencies · <strong>zero</strong> telemetry<br>
+<p align="center"><strong>32 ms</strong> element snapshots · <strong>27</strong> operator tools · <strong>3</strong> runtime dependencies · <strong>zero</strong> telemetry<br>
 <sub>The full-quality cut lives at <a href="docs/redhand-promo.mp4">docs/redhand-promo.mp4</a>.</sub></p>
 
 ---
@@ -49,7 +49,7 @@ browser_type(2, "you@x.com")   browser_type(3, "••••••")   browser_c
 
 ## Contents
 
-[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 27 tools](#the-27-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
+[What is redhand?](#what-is-redhand) · [How it works](#how-it-works) · [Install](#install) · [Bridge setup](#bridge-setup) · [The 27 tools](#the-27-tools) · [What it's for](#what-its-for) · [Why it's different](#why-its-different) · [OperatorBench](#operatorbench) · [Performance](#performance) · [For AI agents](#for-ai-agents) · [Security model](#security-model) · [Architecture & roadmap](#architecture--roadmap) · [License](#license) · [Release history](#release-history)
 
 ---
 
@@ -72,7 +72,7 @@ The engine implements operator patterns proven in production — element-index a
 
 ```mermaid
 flowchart LR
-    A["AI agent<br/>Claude · Cursor · any MCP client"] <-->|MCP stdio| B["@redhand/mcp<br/>20 operator tools"]
+    A["AI agent<br/>Claude · Cursor · any MCP client"] -->|MCP stdio| B["redhand-mcp<br/>27 operator tools"]
     B --> H["@redhand/humanize<br/>curves · dwell · cadence"]
     B --> C["@redhand/core<br/>CDP client + element index"]
     B --> X["@redhand/executor<br/>in-page engine, zero deps"]
@@ -269,13 +269,13 @@ Full receipts: [`docs/comparison.md`](docs/comparison.md).
 
 ---
 
-## Performance
+## OperatorBench
 
 **Scored on OperatorBench** — the fixed exam for browser-operating tools,
 living in its own repo on purpose: [operatorbench](https://github.com/theredhacker0345/operatorbench)
 — 18 server-truth-verified tasks with per-run nonces, an open adapter
 contract, and a public results directory. redhand takes the same exam as
-everyone else.
+everyone else. Current redhand score: **18/18** — a perfect run on the v0.4.0 harness (redhand 4.3.0+; the scorecard lives in the OperatorBench results directory).
 
 ## Performance
 
@@ -499,8 +499,10 @@ The hardening release — every fix below shipped with its own tests.
 
 ---
 
-## Author
+## Author & credits
 
 Built by [**theredhacker0345**](https://github.com/theredhacker0345) — security researcher. All code is original.
+
+With thanks to [@ttyang57](https://github.com/ttyang57) for the sharp screenshot-masking report that became the v4.3.1 security fix (issue #2).
 
 
