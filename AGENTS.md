@@ -72,3 +72,4 @@ Per-package scripts live in each `packages/*/package.json` and are invoked via t
   tag re-point rebuilds the release. Verify registry propagation before claiming a
   release is visible (`npm view redhand-mcp dist-tags.latest`).
 - **Ask before publishing when the change is not exactly what was asked for.**
+- **Ship = commit + push + publish + tag, one flow.** When an owner-approved release is on main but npm publish is waiting on a separate go, that is an unfinished ship: say it as a standalone notice at the TOP of the ship report ("UNPUBLISHED on main — awaiting go"), never as a tail line the reader can miss.

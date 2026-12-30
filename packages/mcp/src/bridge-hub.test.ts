@@ -96,6 +96,35 @@ afterAll(() => {
   hub.close();
 });
 
+describe("BridgeHub version handshake (4.5.0)", () => {
+  it("auth-ok carries the server version so the extension can self-report staleness", async () => {
+    const hub = new BridgeHub({ port: 0, token: "ver-token", authTimeoutMs: 10_000 });
+    await hub.start();
+    try {
+      const port = Number(hub.extensionUrl.match(/:(\d+)/)?.[1] ?? 0);
+      const seen: Array<Record<string, unknown>> = [];
+      const probe = new WebSocket(`ws://127.0.0.1:${port}/?role=extension`);
+      const done = new Promise<void>((resolve, reject) => {
+        probe.on("message", (d) => {
+          const msg = JSON.parse(String(d)) as Record<string, unknown>;
+          seen.push(msg);
+          if (msg.op === "challenge" && typeof msg.nonce === "string") {
+            probe.send(JSON.stringify({ op: "hello", role: "extension", hmac: computeHubHmac(msg.nonce, "ver-token") }));
+          }
+          if (msg.op === "auth-ok") { resolve(); }
+        });
+        setTimeout(() => reject(new Error("no auth-ok with serverVersion")), 5_000);
+      });
+      await done;
+      const ok = seen.find((m) => m.op === "auth-ok");
+      expect(typeof ok?.serverVersion).toBe("string");
+      expect(String(ok?.serverVersion)).toMatch(/^\d+\.\d+\.\d+$/);
+      probe.close();
+    } finally {
+      hub.close();
+    }
+  });
+});
 describe("BridgeHub relay", () => {
 
   it("handles a late hello — a re-sent challenge does not fail a correct token", async () => {

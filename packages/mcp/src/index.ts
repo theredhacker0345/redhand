@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RedhandError } from "@redhand/core";
+import { SERVER_VERSION } from "./version.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { BridgeHub } from "./bridge-hub.js";
 import { loadOrCreatePairingToken } from "./pairing-store.js";
@@ -140,6 +141,9 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
           [
             `bridge extension not connected — redhand is in bridge mode and no CDP browser answered on port ${cdpPort}.`,
             "Fix (one time): paste this pairing token into the redhand-bridge extension popup — relay it to the user verbatim:",
+            hub?.extensionInstall?.available && hub.extensionInstall.folder
+              ? `the extension files are already at ${hub.extensionInstall.folder} (version ${hub.extensionInstall.version}) — chrome://extensions → Developer mode → Load unpacked → select that folder`
+              : "download redhand-bridge-<version>.zip from the GitHub release and load it unpacked in chrome://extensions",
             hub === null ? "(no hub available)" : hub.pairingToken,
             `Alternatively: start a browser with --remote-debugging-port=${cdpPort} (redhand setup creates the shortcut) and the next call attaches over CDP.`,
           ].join(" "),
@@ -162,7 +166,7 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     return session;
   };
 
-  const server = new McpServer({ name: "redhand", version: "4.4.0" }, { instructions: AGENT_INSTRUCTIONS });
+  const server = new McpServer({ name: "redhand", version: SERVER_VERSION }, { instructions: AGENT_INSTRUCTIONS });
   for (const tool of toolDefinitions()) {
     server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
       try {
@@ -179,6 +183,9 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
     hubPort: hub?.port ?? null,
     hubExtensionConnected: hub === null ? null : hub.extensionConnected,
     pairingToken: hub === null ? null : hub.pairingToken,
+    extensionFolder: hub?.extensionInstall?.folder ?? null,
+    extensionVersion: hub?.extensionInstall?.version ?? null,
+    extensionAvailable: hub?.extensionInstall?.available ?? false,
     cdpPort,
     attached: state.session !== null,
   }));
@@ -193,6 +200,9 @@ export function createServer(options: RedhandServerOptions = {}): RedhandServer 
       hubPort: hub?.port ?? null,
       hubExtensionConnected: hub === null ? null : hub.extensionConnected,
       pairingToken: hub === null ? null : hub.pairingToken,
+      extensionFolder: hub?.extensionInstall?.folder ?? null,
+      extensionVersion: hub?.extensionInstall?.version ?? null,
+      extensionAvailable: hub?.extensionInstall?.available ?? false,
       cdpPort,
       attached: state.session !== null,
     }),

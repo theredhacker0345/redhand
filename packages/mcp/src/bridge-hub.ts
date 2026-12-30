@@ -2,6 +2,8 @@ import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { RedhandError } from "@redhand/core";
+import { installExtensionFiles, type ExtensionInstall } from "./bridge-install.js";
+import { SERVER_VERSION } from "./version.js";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 
@@ -124,6 +126,8 @@ export class BridgeHub {
   private agentSocket: WebSocket | null = null;
   private readonly token: string;
   port: number = 0;
+  /** The packaged extension written to the stable user folder, if any. */
+  extensionInstall: ExtensionInstall | null = null;
   private readonly host: string;
   private readonly pingIntervalMs: number;
   private readonly authTimeoutMs: number;
@@ -223,6 +227,14 @@ export class BridgeHub {
         wss.removeAllListeners("error");
         wss.on("error", (err: Error) => this.logServer(`hub.server error: ${err.message}`));
         wss.on("connection", (socket: WebSocket, request: IncomingMessage) => this.onConnection(socket, request));
+        try {
+          this.extensionInstall = installExtensionFiles();
+          if (this.extensionInstall.available && this.extensionInstall.updated) {
+            this.logServer(`bridge extension files updated to ${this.extensionInstall.version} in ${this.extensionInstall.folder} — reload the extension in chrome://extensions (one click)`);
+          }
+        } catch (err) {
+          this.logServer(`bridge extension sync failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
         resolve();
       });
     });
@@ -312,7 +324,7 @@ export class BridgeHub {
       clearTimeout(authTimer);
       authorized = true;
       this.attachPeer(socket, role);
-      socket.send(JSON.stringify({ op: "auth-ok" }));
+      socket.send(JSON.stringify({ op: "auth-ok", serverVersion: SERVER_VERSION }));
       return true;
     };
 

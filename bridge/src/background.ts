@@ -20,6 +20,8 @@
 
 interface HubMessage {
   op: string;
+  /** Server version, announced in auth-ok — drives the popup's update hint. */
+  serverVersion?: string;
   reqId?: string;
   tabId?: number;
   method?: string;
@@ -170,6 +172,9 @@ async function connectLoop(): Promise<void> {
       if (msg.op === "challenge" && typeof msg.nonce === "string") {
         void answerChallenge(msg.nonce);
         return;
+      }
+      if (msg.op === "auth-ok" && typeof msg.serverVersion === "string") {
+        void chrome.storage.local.set({ serverVersion: msg.serverVersion });
       }
       void handleHubMessage(msg);
     } catch {

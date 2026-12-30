@@ -41,7 +41,7 @@ class RoutingSocket implements SocketLike {
 }
 
 describe("tool handlers (fixture-driven session)", () => {
-  setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "probe-token", cdpPort: 9222, attached: false }));
+  setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "probe-token", extensionFolder: "C:/Users/x/.redhand/bridge", extensionVersion: "4.5.0", extensionAvailable: true, cdpPort: 9222, attached: false }));
   let socket: RoutingSocket;
   let session: BrowserSession;
 

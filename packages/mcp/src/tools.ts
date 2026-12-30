@@ -25,6 +25,9 @@ export interface AttachStatus {
   hubPort: number | null;
   hubExtensionConnected: boolean | null;
   pairingToken: string | null;
+  extensionFolder: string | null;
+  extensionVersion: string | null;
+  extensionAvailable: boolean;
   cdpPort: number;
   attached: boolean;
 }
@@ -44,6 +47,11 @@ function renderAttachStatus(st: AttachStatus): string {
     if (st.hubExtensionConnected === false && st.pairingToken) {
       lines.push("NEXT STEP — relay this to the user verbatim:");
       lines.push("paste this pairing token into the redhand-bridge extension popup (one time): " + st.pairingToken);
+      if (st.extensionAvailable && st.extensionFolder) {
+        lines.push("the extension files are already at " + st.extensionFolder + " (version " + st.extensionVersion + ") — if the extension is NOT loaded yet: chrome://extensions → Developer mode → Load unpacked → select that folder. If it IS loaded and this is an update: open chrome://extensions and hit the reload icon on the redhand card.");
+      } else if (st.extensionFolder === null) {
+        lines.push("no packaged extension in this install (binary-only) — download redhand-bridge-<version>.zip from the GitHub release and load it unpacked");
+      }
     } else if (st.hubExtensionConnected === false) {
       lines.push("NEXT STEP — the extension is not connected and no pairing token is available; run 'redhand setup' and load the bridge extension");
     } else {

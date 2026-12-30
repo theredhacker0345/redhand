@@ -10,7 +10,7 @@ with <em>your</em> sessions and <em>your</em> fingerprint, through MCP.</p>
 
 <p align="center">
   <a href="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml"><img src="https://github.com/theredhacker0345/redhand/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/release-v4.4.0-FF3B4E" alt="release">
+  <img src="https://img.shields.io/badge/release-v4.5.0-FF3B4E" alt="release">
   <a href="https://www.npmjs.com/package/redhand-mcp"><img src="https://img.shields.io/npm/v/redhand-mcp?color=FF3B4E&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/npm/dt/redhand-mcp?color=FF3B4E&label=downloads" alt="downloads">
   <a href="https://glama.ai/mcp/servers/theredhacker0345/redhand"><img src="https://glama.ai/mcp/servers/theredhacker0345/redhand/badges/score.svg" alt="MCP server"></a>
@@ -380,6 +380,13 @@ Because "free forever for researchers" and "paid by commercial beneficiaries" is
 ---
 
 ## Release history
+
+### v4.5.0
+The self-updating-extension release — one click per update, no folder hunts:
+- **The npm package now ships the bridge extension.** On every server boot the hub writes the current extension files into one stable folder () — the folder the user loaded once stays valid forever, so updating redhand on disk never invalidates the extension's home. Version-matched: files are replaced only when the packaged version differs.
+- **The hub announces its version in the auth-ok handshake.** The extension stores it; when the server's version moves past the extension's, the popup shows an update card — "server 4.5.0, extension 4.4.0" — with a button that opens  so the one human step left is the reload icon on the redhand card. No folder navigation, no re-pairing (the token persists).
+- **First install gets walked through.** browser_setup and the attach failure now say the extension files are already at the stable folder (version included) with the exact load steps — no zip hunting for npm installs. Binary-only installs honestly say to grab the release zip instead.
+- The honest limit, unchanged: Chrome cannot auto-reload an unpacked extension by itself — the reload click is the floor. (A Chrome Web Store build would remove even that; deliberate trade-off, not taken yet.)
 
 ### v4.4.0
 The onboarding release — agents stop dead-ending at attach:

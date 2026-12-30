@@ -6,3 +6,4 @@ coverage/
 *.log
 .DS_Store
 .npmrc
+packages/mcp/bridge-dist/

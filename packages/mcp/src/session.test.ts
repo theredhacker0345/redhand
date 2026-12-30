@@ -6,11 +6,12 @@ import { CdpClient } from "@redhand/core";
 import type { SocketLike } from "@redhand/core";
 import { AGENT_INSTRUCTIONS, createServer, probeCdp } from "./index.js";
 import { setSetupStatusProvider } from "./tools.js";
+import { installExtensionFiles } from "./bridge-install.js";
 import { BrowserSession, scrubSecrets, scrubUrl } from "./session.js";
 import { toolDefinitions } from "./tools.js";
 
 const PIERCING_EMPTY = { shadowRoots: 0, closedShadowRoots: 0, sameOriginFrames: 0, crossOriginFramesSkipped: 0 };
-setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "probe-token", cdpPort: 9222, attached: false }));
+setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "probe-token", extensionFolder: "C:/Users/x/.redhand/bridge", extensionVersion: "4.5.0", extensionAvailable: true, cdpPort: 9222, attached: false }));
 
 /** Fixture-driven socket: routes CDP methods to canned results (no real socket). */
 class RoutingSocket implements SocketLike {
@@ -1075,6 +1076,31 @@ describe("click variants + drag (fixture-driven)", () => {
   });
 });
 
+describe("extension self-update — stable folder (4.5.0)", () => {
+  it("installExtensionFiles copies the packaged extension and reports the version", () => {
+    const result = installExtensionFiles(fs.mkdtempSync(path.join(os.tmpdir(), "rh-ext-")));
+    if (!result.available) { return; } // binary-only install — honest, nothing to assert here
+    expect(result.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(fs.existsSync(result.folder + "/popup.html")).toBe(true);
+    expect(fs.existsSync(result.folder + "/manifest.json")).toBe(true);
+    expect(fs.existsSync(result.folder + "/dist/background.js")).toBe(true);
+    // second call is a no-op at the same version
+    const again = installExtensionFiles(fs.mkdtempSync(path.join(os.tmpdir(), "rh-ext-")));
+    expect(again.updated).toBe(false);
+    expect(again.version).toBe(result.version);
+  });
+
+  it("browser_setup walks the user through first install with the stable folder", async () => {
+    setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "tok-123", extensionFolder: "C:/x/.redhand/bridge", extensionVersion: "4.5.0", extensionAvailable: true, cdpPort: 9222, attached: false }));
+    const def = toolDefinitions().find((t) => t.name === "browser_setup");
+    if (def === undefined) { throw new Error("browser_setup missing"); }
+    const result = await def.run(async () => { throw new Error("must not attach"); }, {});
+    const text = result.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+    expect(text).toContain("Load unpacked");
+    expect(text).toContain(".redhand/bridge");
+    expect(text).toContain("reload icon");
+  });
+});
 describe("onboarding — attach rescue and browser_setup (4.4.0)", () => {
   it("probeCdp is true against a live HTTP endpoint and false against a closed port", async () => {
     const http = await import("node:http");
@@ -1096,7 +1122,7 @@ describe("onboarding — attach rescue and browser_setup (4.4.0)", () => {
   });
 
   it("browser_setup renders the pairing token and next step when unpaired", async () => {
-    setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "tok-123", cdpPort: 9222, attached: false }));
+    setSetupStatusProvider(() => ({ mode: "bridge", hubPort: 9223, hubExtensionConnected: false, pairingToken: "tok-123", extensionFolder: "C:/Users/x/.redhand/bridge", extensionVersion: "4.5.0", extensionAvailable: true, cdpPort: 9222, attached: false }));
     const def = toolDefinitions().find((t) => t.name === "browser_setup");
     if (def === undefined) { throw new Error("browser_setup missing from toolDefinitions"); }
     const result = await def.run(async () => { throw new Error("must not attach"); }, {});
